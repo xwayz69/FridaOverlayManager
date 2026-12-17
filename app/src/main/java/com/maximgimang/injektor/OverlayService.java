@@ -540,6 +540,28 @@ public class OverlayService extends Service {
                 jsConfigMap.put("SKIP_ADS", "true");
                 jsConfigMap.put("AIM_FOV", "0.25");
                 jsConfigMap.put("AIM_SMOOTH", "0.35");
+            } else if (scriptPath.toLowerCase().contains("lastisle")) {
+                jsConfigMap.put("ESP_OVERLAY", "true");
+                jsConfigMap.put("ESP_PLAYER", "true");
+                jsConfigMap.put("ESP_PLAYER_SKELETON", "true");
+                jsConfigMap.put("ESP_SHOW_TEAMMATE", "false");
+                jsConfigMap.put("ESP_GATHER", "true");
+                jsConfigMap.put("ESP_MONSTER", "true");
+                jsConfigMap.put("ESP_LOOT", "true");
+                jsConfigMap.put("ESP_DEFENSE", "true");
+                jsConfigMap.put("AIM_ASSIST", "true");
+                jsConfigMap.put("AIM_TARGET_MONSTER", "true");
+                jsConfigMap.put("AIM_FOV", "0.09");
+                jsConfigMap.put("AIM_SMOOTH", "0.85");
+                jsConfigMap.put("TP_DISTANCE", "15.0");
+                jsConfigMap.put("NO_RECOIL", "true");
+                jsConfigMap.put("ANTI_FALL_DAMAGE", "true");
+                jsConfigMap.put("UNDERWATER_MOVE", "false");
+                jsConfigMap.put("INFINITE_FUEL", "true");
+                jsConfigMap.put("FAST_GATHER", "true");
+                jsConfigMap.put("CRAFT_TIME_MINUS_85", "true");
+                jsConfigMap.put("NOCLIP_WALL", "false");
+                jsConfigMap.put("PLACE_EVERYWHERE", "false");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
