@@ -550,6 +550,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("ESP_LOOT", "true");
                 jsConfigMap.put("ESP_DEFENSE", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
+                jsConfigMap.put("BULLET_MAGIC", "true");
                 jsConfigMap.put("AIM_TARGET_MONSTER", "true");
                 jsConfigMap.put("AIM_FOV", "0.09");
                 jsConfigMap.put("AIM_SMOOTH", "0.85");
