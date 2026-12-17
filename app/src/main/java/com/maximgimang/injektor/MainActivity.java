@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
     private ArrayAdapter<String> scriptAdapter;
 
     private ProcItem selectedProc = null;
-    private boolean showInstalledMode = false;
+    private boolean showInstalledMode = true;
     private volatile boolean hasRoot = false;
 
     private int dp(int v) {
@@ -226,7 +226,7 @@ public class MainActivity extends Activity {
         modeRow.setPadding(0, dp(8), 0, dp(8));
 
         final Button modeBtn = new Button(this);
-        modeBtn.setText("List: Running (PID)");
+        modeBtn.setText("List: Installed (Auto-Launch)");
         modeBtn.setTextColor(Color.WHITE);
         modeBtn.setTextSize(12);
         modeBtn.setBackground(bg(0xFF1E293B, 0xFF38BDF8, 6));
@@ -588,6 +588,20 @@ public class MainActivity extends Activity {
                     public void run() {
                         allProcs.clear();
                         allProcs.addAll(found);
+                        if (selectedProc == null) {
+                            String lastPkg = getSharedPreferences("maxim_prefs", MODE_PRIVATE).getString("last_pkg", "");
+                            if (!lastPkg.isEmpty()) {
+                                for (ProcItem it : found) {
+                                    if (it.pkg.equals(lastPkg)) {
+                                        selectedProc = it;
+                                        if (selectedText != null) {
+                                            selectedText.setText("Target: " + it.pkg + (it.pid > 0 ? " (PID: " + it.pid + ")" : " (Auto-Launch)"));
+                                        }
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                         filterProcs();
                     }
                 });
@@ -640,6 +654,15 @@ public class MainActivity extends Activity {
             scriptNames.add("(Tidak ada file .so / .js di Documents / Download)");
         }
         scriptAdapter.notifyDataSetChanged();
+        String lastScript = getSharedPreferences("maxim_prefs", MODE_PRIVATE).getString("last_script", "");
+        if (!lastScript.isEmpty()) {
+            for (int si = 0; si < scriptPaths.size(); si++) {
+                if (scriptPaths.get(si).equals(lastScript)) {
+                    scriptSpinner.setSelection(si);
+                    break;
+                }
+            }
+        }
     }
 
     private void startInjectOverlay() {
@@ -663,16 +686,31 @@ public class MainActivity extends Activity {
             return;
         }
 
+        String chosenScript = scriptPaths.get(idx);
+        getSharedPreferences("maxim_prefs", MODE_PRIVATE).edit()
+                .putString("last_pkg", selectedProc.pkg)
+                .putString("last_script", chosenScript)
+                .apply();
+
         Intent i = new Intent(this, OverlayService.class);
         i.putExtra(OverlayService.EXTRA_PKG, selectedProc.pkg);
         i.putExtra(OverlayService.EXTRA_PID, selectedProc.pid);
-        i.putExtra(OverlayService.EXTRA_SCRIPT, scriptPaths.get(idx));
+        i.putExtra(OverlayService.EXTRA_SCRIPT, chosenScript);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(i);
         } else {
             startService(i);
         }
-        Toast.makeText(this, "MaximGimang Injektor aktif! Cek tombol [MAXIM] di layar.", Toast.LENGTH_SHORT).show();
+        if (selectedProc.pid > 0) {
+            try {
+                Intent launch = getPackageManager().getLaunchIntentForPackage(selectedProc.pkg);
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                    startActivity(launch);
+                }
+            } catch (Exception ignored) {}
+        }
+        Toast.makeText(this, "MaximGimang Injektor aktif! Membuka game...", Toast.LENGTH_SHORT).show();
     }
 
     private void openJsFilePicker() {
@@ -702,6 +740,15 @@ public class MainActivity extends Activity {
                 scriptPaths.add(0, path);
                 scriptNames.add(0, f.getName() + "  (Browse)");
                 scriptAdapter.notifyDataSetChanged();
+        String lastScript = getSharedPreferences("maxim_prefs", MODE_PRIVATE).getString("last_script", "");
+        if (!lastScript.isEmpty()) {
+            for (int si = 0; si < scriptPaths.size(); si++) {
+                if (scriptPaths.get(si).equals(lastScript)) {
+                    scriptSpinner.setSelection(si);
+                    break;
+                }
+            }
+        }
                 scriptSpinner.setSelection(0);
             }
             Toast.makeText(this, "Dipilih: " + new File(path).getName(), Toast.LENGTH_SHORT).show();
