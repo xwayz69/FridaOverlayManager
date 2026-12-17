@@ -529,6 +529,14 @@ public class OverlayService extends Service {
                 jsConfigMap.put("AIM_ASSIST", "true");
                 jsConfigMap.put("AIM_FOV", "0.25");
                 jsConfigMap.put("AIM_SMOOTH", "0.35");
+            } else if (scriptPath.toLowerCase().contains("polygun")) {
+                jsConfigMap.put("ESP_OVERLAY", "true");
+                jsConfigMap.put("NO_RECOIL", "true");
+                jsConfigMap.put("AIM_ASSIST", "true");
+                jsConfigMap.put("AUTO_HS", "true");
+                jsConfigMap.put("SKIP_ADS", "true");
+                jsConfigMap.put("AIM_FOV", "0.25");
+                jsConfigMap.put("AIM_SMOOTH", "0.35");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
