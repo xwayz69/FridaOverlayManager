@@ -563,6 +563,11 @@ public class OverlayService extends Service {
                 jsConfigMap.put("CRAFT_TIME_MINUS_85", "true");
                 jsConfigMap.put("NOCLIP_WALL", "false");
                 jsConfigMap.put("PLACE_EVERYWHERE", "false");
+            } else if (scriptPath.toLowerCase().contains("luvplace")) {
+                jsConfigMap.put("AUTO_FILL_NOTES", "true");
+                jsConfigMap.put("ALWAYS_PERFECT", "true");
+                jsConfigMap.put("PURE_PERFECT", "true");
+                jsConfigMap.put("ROYAL_PERFECT", "false");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
