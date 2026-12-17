@@ -621,7 +621,12 @@ public class OverlayService extends Service {
                                 }
                             }
                             @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-                            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+                            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                                String curVal = jsConfigMap.get(key);
+                                if (curVal != null) {
+                                    sendCommandToJs("CMD:SET:" + key + "=" + curVal);
+                                }
+                            }
                         });
                         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, dp(26));
                         slp.bottomMargin = dp(4);
