@@ -4,7 +4,7 @@ android {
     compileSdkVersion 33
 
     defaultConfig {
-        applicationId "com.frida.overlay"
+        applicationId "com.maximgimang.injektor"
         minSdkVersion 26
         targetSdkVersion 33
         versionCode 1

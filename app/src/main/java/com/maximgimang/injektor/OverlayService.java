@@ -1,4 +1,4 @@
-package com.frida.overlay;
+package com.maximgimang.injektor;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -54,7 +54,7 @@ public class OverlayService extends Service {
     public static final String EXTRA_PID = "pid";
     public static final String EXTRA_SCRIPT = "script";
 
-    private static final String CHANNEL_ID = "frida_overlay_channel";
+    private static final String CHANNEL_ID = "maximgimang_injektor_channel";
     private static final int BRIDGE_PORT = 27055;
 
     private WindowManager wm;
@@ -118,14 +118,14 @@ public class OverlayService extends Service {
     private void startForegroundNotification() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel ch = new NotificationChannel(
-                    CHANNEL_ID, "Frida Overlay", NotificationManager.IMPORTANCE_LOW);
+                    CHANNEL_ID, "MaximGimang Injektor", NotificationManager.IMPORTANCE_LOW);
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) nm.createNotificationChannel(ch);
         }
         Notification.Builder nb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
-        nb.setContentTitle("Frida Overlay Aktif")
+        nb.setContentTitle("MaximGimang Injektor (Root)")
           .setContentText("Bridge port 127.0.0.1:" + BRIDGE_PORT)
           .setSmallIcon(android.R.drawable.ic_menu_manage);
         startForeground(101, nb.build());
@@ -184,9 +184,9 @@ public class OverlayService extends Service {
         LinearLayout wrapper = new LinearLayout(this);
         wrapper.setOrientation(LinearLayout.VERTICAL);
 
-        // Draggable Floating Pill ("FRIDA")
+        // Draggable Floating Pill ("MAXIM")
         Button pillBtn = new Button(this);
-        pillBtn.setText("FRIDA");
+        pillBtn.setText("MAXIM");
         pillBtn.setTextColor(Color.parseColor("#38BDF8"));
         pillBtn.setTextSize(12);
         pillBtn.setTypeface(Typeface.DEFAULT_BOLD);
@@ -201,7 +201,7 @@ public class OverlayService extends Service {
         panel.setVisibility(View.GONE);
 
         TextView title = new TextView(this);
-        title.setText("Frida Overlay Menu");
+        title.setText("MaximGimang Injektor (Root)");
         title.setTextColor(Color.parseColor("#38BDF8"));
         title.setTextSize(14);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -692,9 +692,22 @@ public class OverlayService extends Service {
         }).start();
     }
 
+    private void extractAsset(String assetName, File dst) throws Exception {
+        java.io.InputStream is = getAssets().open(assetName);
+        java.io.FileOutputStream fos = new java.io.FileOutputStream(dst, false);
+        byte[] buf = new byte[8192];
+        int r;
+        while ((r = is.read(buf)) != -1) {
+            fos.write(buf, 0, r);
+        }
+        fos.flush();
+        fos.close();
+        is.close();
+    }
+
     private void launchAndInject() {
         if (scriptPath.isEmpty() || targetPkg.isEmpty()) {
-            appendLog("[Error] Pilih process & script JS dulu.");
+            appendLog("[Error] Pilih process & modul .so/.js dulu.");
             return;
         }
         appendLog("[Inject] Target: " + targetPkg + " (PID: " + targetPid + ")");
@@ -709,9 +722,17 @@ public class OverlayService extends Service {
 
                     String cmd;
                     if (scriptPath.endsWith(".so")) {
-                        String prep = "if [ -f /storage/emulated/0/Documents/frdjs/so_injector ]; then "
-                                + "cp /storage/emulated/0/Documents/frdjs/so_injector /data/local/tmp/so_injector && chmod 755 /data/local/tmp/so_injector; fi; "
-                                + "cp \"" + scriptPath + "\" /data/local/tmp/active_mod.so && chmod 755 /data/local/tmp/active_mod.so; ";
+                        File injFile = new File(getFilesDir(), "so_injector");
+                        extractAsset("so_injector", injFile);
+                        String modSrc = scriptPath;
+                        if (scriptPath.startsWith("asset://")) {
+                            String assetName = scriptPath.substring(8);
+                            File modFile = new File(getFilesDir(), "active_mod.so");
+                            extractAsset(assetName, modFile);
+                            modSrc = modFile.getAbsolutePath();
+                        }
+                        String prep = "cp \"" + injFile.getAbsolutePath() + "\" /data/local/tmp/so_injector && chmod 755 /data/local/tmp/so_injector; "
+                                + "cp \"" + modSrc + "\" /data/local/tmp/active_mod.so && chmod 755 /data/local/tmp/active_mod.so; ";
                         if (targetPid > 0) {
                             cmd = prep + "/data/local/tmp/so_injector " + targetPid + " /data/local/tmp/active_mod.so";
                         } else {
@@ -719,12 +740,21 @@ public class OverlayService extends Service {
                                     + "while [ -z \"$(pidof " + targetPkg + ")\" ]; do sleep 0.5; done; sleep 4; "
                                     + "/data/local/tmp/so_injector $(pidof " + targetPkg + ") /data/local/tmp/active_mod.so";
                         }
-                    } else if (targetPid > 0) {
-                        cmd = "/data/local/tmp/frida-inject -p " + targetPid + " -s \"" + scriptPath + "\"";
                     } else {
-                        cmd = "monkey -p " + targetPkg + " -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; "
-                                + "while [ -z \"$(pidof " + targetPkg + ")\" ]; do sleep 0.5; done; sleep 4; "
-                                + "/data/local/tmp/frida-inject -p $(pidof " + targetPkg + ") -s \"" + scriptPath + "\"";
+                        String jsSrc = scriptPath;
+                        if (scriptPath.startsWith("asset://")) {
+                            String assetName = scriptPath.substring(8);
+                            File jsFile = new File(getFilesDir(), "active_script.js");
+                            extractAsset(assetName, jsFile);
+                            jsSrc = jsFile.getAbsolutePath();
+                        }
+                        if (targetPid > 0) {
+                            cmd = "/data/local/tmp/frida-inject -p " + targetPid + " -s \"" + jsSrc + "\"";
+                        } else {
+                            cmd = "monkey -p " + targetPkg + " -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; "
+                                    + "while [ -z \"$(pidof " + targetPkg + ")\" ]; do sleep 0.5; done; sleep 4; "
+                                    + "/data/local/tmp/frida-inject -p $(pidof " + targetPkg + ") -s \"" + jsSrc + "\"";
+                        }
                     }
                     fridaProcess = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
                     final BufferedReader err = new BufferedReader(new InputStreamReader(fridaProcess.getErrorStream()));
@@ -746,7 +776,7 @@ public class OverlayService extends Service {
                         appendLog(line);
                     }
                     int exitCode = fridaProcess.waitFor();
-                    appendLog("[Frida] Selesai (exit=" + exitCode + ")");
+                    appendLog("[Injector] Selesai (exit=" + exitCode + ")");
                 } catch (Exception e) {
                     appendLog("[ERR] " + e.getMessage());
                 }
@@ -798,8 +828,8 @@ public class OverlayService extends Service {
             stopRootBridgeSync();
             String apkPath = getPackageCodePath().replace("'", "'\\''");
             String cmd = "if command -v app_process >/dev/null 2>&1; then "
-                    + "CLASSPATH='" + apkPath + "' app_process / com.frida.overlay.RootBridge " + BRIDGE_PORT + "; "
-                    + "else dalvikvm -cp '" + apkPath + "' com.frida.overlay.RootBridge " + BRIDGE_PORT + "; fi";
+                    + "CLASSPATH='" + apkPath + "' app_process / com.maximgimang.injektor.RootBridge " + BRIDGE_PORT + "; "
+                    + "else dalvikvm -cp '" + apkPath + "' com.maximgimang.injektor.RootBridge " + BRIDGE_PORT + "; fi";
             bridgeRootProcess = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
             rootBridgeIn = bridgeRootProcess.getOutputStream();
             final BufferedReader err = new BufferedReader(new InputStreamReader(bridgeRootProcess.getErrorStream()));
@@ -836,7 +866,7 @@ public class OverlayService extends Service {
             bridgeRootProcess = null;
         }
         try {
-            Runtime.getRuntime().exec(new String[]{"su", "-c", "pkill -f com.frida.overlay.RootBridge 2>/dev/null"}).waitFor();
+            Runtime.getRuntime().exec(new String[]{"su", "-c", "pkill -f com.maximgimang.injektor.RootBridge 2>/dev/null"}).waitFor();
         } catch (Exception ignored) {}
     }
 

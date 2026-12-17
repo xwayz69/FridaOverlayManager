@@ -1,4 +1,4 @@
-name: Build FridaOverlayManager APK
+name: Build MaximGimang Injektor (Root) APK
 
 on:
   workflow_dispatch:
@@ -31,5 +31,5 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: FridaOverlayManager-debug
+          name: MaximGimang-Injektor-Root-debug
           path: app/build/outputs/apk/debug/*.apk

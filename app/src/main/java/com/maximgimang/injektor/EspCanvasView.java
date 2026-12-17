@@ -1,4 +1,4 @@
-package com.frida.overlay;
+package com.maximgimang.injektor;
 
 import android.content.Context;
 import android.graphics.Canvas;

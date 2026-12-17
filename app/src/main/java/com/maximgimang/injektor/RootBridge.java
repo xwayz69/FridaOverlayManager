@@ -1,4 +1,4 @@
-package com.frida.overlay;
+package com.maximgimang.injektor;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;

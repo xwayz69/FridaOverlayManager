@@ -1,4 +1,4 @@
-package com.frida.overlay;
+package com.maximgimang.injektor;
 
 import android.Manifest;
 import android.app.Activity;
@@ -99,7 +99,7 @@ public class MainActivity extends Activity {
         root.setPadding(dp(16), dp(18), dp(16), dp(14));
 
         TextView header = new TextView(this);
-        header.setText("Frida Overlay Manager");
+        header.setText("MaximGimang Injektor (Root)");
         header.setTextColor(Color.parseColor("#38BDF8"));
         header.setTextSize(20);
         header.setTypeface(Typeface.DEFAULT_BOLD);
@@ -287,7 +287,7 @@ public class MainActivity extends Activity {
 
         // Script Spinner
         TextView jsLabel = new TextView(this);
-        jsLabel.setText("Pilih Script Frida (.js) / Native (.so):");
+        jsLabel.setText("Pilih Modul Native (.so) / Script (.js):");
         jsLabel.setTextColor(Color.parseColor("#CBD5E1"));
         jsLabel.setTextSize(12);
         root.addView(jsLabel);
@@ -339,7 +339,7 @@ public class MainActivity extends Activity {
         });
 
         Button stopBtn = new Button(this);
-        stopBtn.setText("STOP FRIDA");
+        stopBtn.setText("STOP INJECTOR");
         stopBtn.setTextColor(Color.WHITE);
         stopBtn.setTypeface(Typeface.DEFAULT_BOLD);
         stopBtn.setBackground(bg(0xFFDC2626, 0, 8));
@@ -347,7 +347,7 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 stopService(new Intent(MainActivity.this, OverlayService.class));
-                Toast.makeText(MainActivity.this, "Overlay & Frida dihentikan", Toast.LENGTH_SHORT).show();
+                Toast.makeText(MainActivity.this, "MaximGimang Injektor dihentikan", Toast.LENGTH_SHORT).show();
             }
         });
 
@@ -504,10 +504,10 @@ public class MainActivity extends Activity {
                             rootStatusText.setText("Root: TIDAK ADA / DITOLAK (Wajib Root!)");
                             rootStatusText.setTextColor(Color.parseColor("#EF4444"));
                         } else if (!finalBin) {
-                            rootStatusText.setText("Root: OK | frida-inject BELUM ADA di /data/local/tmp");
-                            rootStatusText.setTextColor(Color.parseColor("#FBBF24"));
+                            rootStatusText.setText("Root: OK | Native .so Injector: SIAP (Built-in)");
+                            rootStatusText.setTextColor(Color.parseColor("#22C55E"));
                         } else {
-                            rootStatusText.setText("Root: TERDETEKSI (uid=0) | frida-inject: SIAP");
+                            rootStatusText.setText("Root: TERDETEKSI (uid=0) | Native .so Injector: SIAP");
                             rootStatusText.setTextColor(Color.parseColor("#22C55E"));
                         }
                         loadProcesses();
@@ -610,6 +610,17 @@ public class MainActivity extends Activity {
     private void loadScripts() {
         scriptPaths.clear();
         scriptNames.clear();
+        try {
+            String[] assetFiles = getAssets().list("");
+            if (assetFiles != null) {
+                for (String name : assetFiles) {
+                    if (name.endsWith(".so") || name.endsWith(".js")) {
+                        scriptPaths.add("asset://" + name);
+                        scriptNames.add("[Built-in] " + name);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
         File[] dirs = new File[]{
                 new File("/storage/emulated/0/Documents/frdjs"),
                 new File("/storage/emulated/0/Documents"),
@@ -626,7 +637,7 @@ public class MainActivity extends Activity {
             }
         }
         if (scriptNames.isEmpty()) {
-            scriptNames.add("(Tidak ada file .js / .so di Documents / Download)");
+            scriptNames.add("(Tidak ada file .so / .js di Documents / Download)");
         }
         scriptAdapter.notifyDataSetChanged();
     }
@@ -661,7 +672,7 @@ public class MainActivity extends Activity {
         } else {
             startService(i);
         }
-        Toast.makeText(this, "Overlay aktif! Cek tombol [FRIDA] di layar.", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "MaximGimang Injektor aktif! Cek tombol [MAXIM] di layar.", Toast.LENGTH_SHORT).show();
     }
 
     private void openJsFilePicker() {
