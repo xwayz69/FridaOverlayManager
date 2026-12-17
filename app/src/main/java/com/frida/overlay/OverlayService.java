@@ -1,0 +1,1025 @@
+package com.frida.overlay;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.CompoundButton;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import java.util.Locale;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class OverlayService extends Service {
+
+    public static final String EXTRA_PKG = "pkg";
+    public static final String EXTRA_PID = "pid";
+    public static final String EXTRA_SCRIPT = "script";
+
+    private static final String CHANNEL_ID = "frida_overlay_channel";
+    private static final int BRIDGE_PORT = 27055;
+
+    private WindowManager wm;
+    private EspCanvasView espView;
+    private View menuRoot;
+    private WindowManager.LayoutParams menuParams;
+    private LinearLayout jsMenuContainer;
+    private LinearLayout lootListContainer;
+    private TextView lootCountTv;
+    private TextView logView;
+    private ScrollView logScroll;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final StringBuilder logBuffer = new StringBuilder();
+    private final Map<String, String> jsConfigMap = new LinkedHashMap<>();
+
+    private String targetPkg = "";
+    private int targetPid = 0;
+    private String scriptPath = "";
+
+    private Process fridaProcess;
+    private Process bridgeRootProcess;
+    private volatile OutputStream rootBridgeIn = null;
+    private volatile OutputStream directClientOut = null;
+    private ServerSocket bridgeServer;
+    private volatile boolean running = true;
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        startForegroundNotification();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && checkSelfPermission(android.Manifest.permission.INTERNET) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            appendLog("[WARN] Izin INTERNET tidak ditemukan di APK! Rebuild & reinstall APK.");
+        }
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        setupEspLayer();
+        setupMenuLayer();
+        startBridgeServer();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null) {
+            targetPkg = intent.getStringExtra(EXTRA_PKG);
+            targetPid = intent.getIntExtra(EXTRA_PID, 0);
+            scriptPath = intent.getStringExtra(EXTRA_SCRIPT);
+            if (targetPkg == null) targetPkg = "";
+            if (scriptPath == null) scriptPath = "";
+            loadJsConfigMenu();
+            launchAndInject();
+        }
+        return START_STICKY;
+    }
+
+    private void startForegroundNotification() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel ch = new NotificationChannel(
+                    CHANNEL_ID, "Frida Overlay", NotificationManager.IMPORTANCE_LOW);
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.createNotificationChannel(ch);
+        }
+        Notification.Builder nb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, CHANNEL_ID)
+                : new Notification.Builder(this);
+        nb.setContentTitle("Frida Overlay Aktif")
+          .setContentText("Bridge port 127.0.0.1:" + BRIDGE_PORT)
+          .setSmallIcon(android.R.drawable.ic_menu_manage);
+        startForeground(101, nb.build());
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable roundedBg(int fillColor, int strokeColor, int radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fillColor);
+        gd.setCornerRadius(dp(radiusDp));
+        if (strokeColor != 0) gd.setStroke(dp(1), strokeColor);
+        return gd;
+    }
+
+    private void setupEspLayer() {
+        espView = new EspCanvasView(this);
+        int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+        );
+        if (Build.VERSION.SDK_INT >= 28) {
+            p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
+        wm.addView(espView, p);
+    }
+
+    private void setupMenuLayer() {
+        int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+
+        menuParams = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT
+        );
+        menuParams.gravity = Gravity.TOP | Gravity.LEFT;
+        menuParams.x = dp(16);
+        menuParams.y = dp(90);
+
+        FrameLayout root = new FrameLayout(this);
+        LinearLayout wrapper = new LinearLayout(this);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
+
+        // Draggable Floating Pill ("FRIDA")
+        Button pillBtn = new Button(this);
+        pillBtn.setText("FRIDA");
+        pillBtn.setTextColor(Color.parseColor("#38BDF8"));
+        pillBtn.setTextSize(12);
+        pillBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        pillBtn.setBackground(roundedBg(0xE6111827, 0xFF38BDF8, 18));
+        pillBtn.setPadding(dp(14), dp(6), dp(14), dp(6));
+
+        // ImGui-Style Dark Panel
+        final LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(roundedBg(0xEB0F172A, 0xFF334155, 10));
+        panel.setPadding(dp(12), dp(10), dp(12), dp(10));
+        panel.setVisibility(View.GONE);
+
+        TextView title = new TextView(this);
+        title.setText("Frida Overlay Menu");
+        title.setTextColor(Color.parseColor("#38BDF8"));
+        title.setTextSize(14);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        panel.addView(title);
+
+        // Horizontal Tab Bar (ESP | Fitur JS | TP & Loot | Log)
+        final LinearLayout tabBar = new LinearLayout(this);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        tabBar.setPadding(0, dp(6), 0, dp(6));
+
+        final LinearLayout tabEsp = new LinearLayout(this);
+        tabEsp.setOrientation(LinearLayout.VERTICAL);
+
+        final LinearLayout tabJs = new LinearLayout(this);
+        tabJs.setOrientation(LinearLayout.VERTICAL);
+
+        final LinearLayout tabTp = new LinearLayout(this);
+        tabTp.setOrientation(LinearLayout.VERTICAL);
+
+        final LinearLayout tabLog = new LinearLayout(this);
+        tabLog.setOrientation(LinearLayout.VERTICAL);
+
+        final String[] tabNames = new String[] { "ESP", "Fitur", "TP & Loot", "Log" };
+        final LinearLayout[] tabContents = new LinearLayout[] { tabEsp, tabJs, tabTp, tabLog };
+        final Button[] tabBtns = new Button[4];
+
+        final Runnable[] selectTab = new Runnable[1];
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            Button tb = new Button(this);
+            tb.setText(tabNames[i]);
+            tb.setTextSize(10);
+            tb.setTextColor(Color.WHITE);
+            tb.setPadding(dp(4), 0, dp(4), 0);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(32), 1f);
+            if (i < 3) tlp.rightMargin = dp(4);
+            tb.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    for (int j = 0; j < 4; j++) {
+                        tabContents[j].setVisibility(j == idx ? View.VISIBLE : View.GONE);
+                        tabBtns[j].setBackground(roundedBg(j == idx ? 0xFF0284C7 : 0xFF1E293B, 0, 6));
+                    }
+                }
+            });
+            tabBtns[i] = tb;
+            tabBar.addView(tb, tlp);
+        }
+        panel.addView(tabBar);
+
+        // --- Tab 1: ESP ---
+        Switch espSwitch = new Switch(this);
+        espSwitch.setText("ESP WorldToScreen  ");
+        espSwitch.setTextColor(Color.WHITE);
+        espSwitch.setChecked(true);
+        espSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean isChecked) {
+                if (espView != null) espView.setEspEnabled(isChecked);
+            }
+        });
+        tabEsp.addView(espSwitch);
+
+        Switch lineSwitch = new Switch(this);
+        lineSwitch.setText("ESP Snaplines  ");
+        lineSwitch.setTextColor(Color.WHITE);
+        lineSwitch.setChecked(true);
+        lineSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean isChecked) {
+                if (espView != null) espView.setSnaplinesEnabled(isChecked);
+            }
+        });
+        tabEsp.addView(lineSwitch);
+
+        Switch skelSwitch = new Switch(this);
+        skelSwitch.setText("ESP Skeleton  ");
+        skelSwitch.setTextColor(Color.WHITE);
+        skelSwitch.setChecked(true);
+        skelSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton b, boolean isChecked) {
+                if (espView != null) espView.setSkeletonEnabled(isChecked);
+            }
+        });
+        tabEsp.addView(skelSwitch);
+        panel.addView(tabEsp);
+
+        // --- Tab 2: Fitur JS ---
+        ScrollView jsScroll = new ScrollView(this);
+        jsMenuContainer = new LinearLayout(this);
+        jsMenuContainer.setOrientation(LinearLayout.VERTICAL);
+        jsScroll.addView(jsMenuContainer);
+        tabJs.addView(jsScroll, new LinearLayout.LayoutParams(dp(260), dp(190)));
+        tabJs.setVisibility(View.GONE);
+        panel.addView(tabJs);
+
+        // --- Tab 3: TP & Loot Box List ---
+        LinearLayout tpRow = new LinearLayout(this);
+        tpRow.setOrientation(LinearLayout.HORIZONTAL);
+        tpRow.setPadding(0, dp(2), 0, dp(6));
+
+        Button tpFwdBtn = new Button(this);
+        tpFwdBtn.setText("TP Maju");
+        tpFwdBtn.setTextColor(Color.WHITE);
+        tpFwdBtn.setTextSize(11);
+        tpFwdBtn.setBackground(roundedBg(0xFF0F766E, 0, 6));
+        tpFwdBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sendCommandToJs("CMD:TP_FORWARD");
+            }
+        });
+
+        Button tpTargetBtn = new Button(this);
+        tpTargetBtn.setText("TP Target");
+        tpTargetBtn.setTextColor(Color.WHITE);
+        tpTargetBtn.setTextSize(11);
+        tpTargetBtn.setBackground(roundedBg(0xFFB45309, 0, 6));
+        tpTargetBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sendCommandToJs("CMD:TP_TARGET");
+            }
+        });
+
+        Button tpLootBtn = new Button(this);
+        tpLootBtn.setText("TP Loot");
+        tpLootBtn.setTextColor(Color.WHITE);
+        tpLootBtn.setTextSize(11);
+        tpLootBtn.setBackground(roundedBg(0xFF1D4ED8, 0, 6));
+        tpLootBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sendCommandToJs("CMD:TP_LOOT");
+            }
+        });
+
+        LinearLayout.LayoutParams tlp1 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        tlp1.rightMargin = dp(4);
+        LinearLayout.LayoutParams tlp2 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        tlp2.rightMargin = dp(4);
+        LinearLayout.LayoutParams tlp3 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        tpRow.addView(tpFwdBtn, tlp1);
+        tpRow.addView(tpTargetBtn, tlp2);
+        tpRow.addView(tpLootBtn, tlp3);
+        tabTp.addView(tpRow);
+
+        lootCountTv = new TextView(this);
+        lootCountTv.setText("Loot Box (0) - Klik untuk TP:");
+        lootCountTv.setTextColor(Color.parseColor("#FBBF24"));
+        lootCountTv.setTextSize(11);
+        lootCountTv.setPadding(0, 0, 0, dp(4));
+        tabTp.addView(lootCountTv);
+
+        ScrollView lootScroll = new ScrollView(this);
+        lootListContainer = new LinearLayout(this);
+        lootListContainer.setOrientation(LinearLayout.VERTICAL);
+        lootScroll.addView(lootListContainer);
+        tabTp.addView(lootScroll, new LinearLayout.LayoutParams(dp(260), dp(150)));
+        tabTp.setVisibility(View.GONE);
+        panel.addView(tabTp);
+
+        // --- Tab 4: Log ---
+        logScroll = new ScrollView(this);
+        logView = new TextView(this);
+        logView.setTextColor(Color.parseColor("#A7F3D0"));
+        logView.setTextSize(10);
+        logView.setTypeface(Typeface.MONOSPACE);
+        logView.setText("[Overlay] Ready on 127.0.0.1:" + BRIDGE_PORT + "\n");
+        logScroll.setBackground(roundedBg(0xFF020617, 0xFF1E293B, 6));
+        logScroll.setPadding(dp(6), dp(6), dp(6), dp(6));
+        logScroll.addView(logView);
+        tabLog.addView(logScroll, new LinearLayout.LayoutParams(dp(260), dp(190)));
+        tabLog.setVisibility(View.GONE);
+        panel.addView(tabLog);
+
+        // Default select Tab 0 (ESP)
+        tabBtns[0].performClick();
+
+        // Action Buttons Row
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setPadding(0, dp(8), 0, 0);
+
+        Button reinjectBtn = new Button(this);
+        reinjectBtn.setText("Apply & Inject");
+        reinjectBtn.setTextColor(Color.WHITE);
+        reinjectBtn.setTextSize(11);
+        reinjectBtn.setBackground(roundedBg(0xFF0284C7, 0, 6));
+        reinjectBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveJsConfigToFile();
+                launchAndInject();
+            }
+        });
+
+        Button stopBtn = new Button(this);
+        stopBtn.setText("Stop & Close");
+        stopBtn.setTextColor(Color.WHITE);
+        stopBtn.setTextSize(11);
+        stopBtn.setBackground(roundedBg(0xFFDC2626, 0, 6));
+        stopBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                stopFridaProcessAsync();
+                stopSelf();
+            }
+        });
+
+        Button testEspBtn = new Button(this);
+        testEspBtn.setText("Test ESP");
+        testEspBtn.setTextColor(Color.WHITE);
+        testEspBtn.setTextSize(11);
+        testEspBtn.setBackground(roundedBg(0xFF7C3AED, 0, 6));
+        testEspBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (espView != null) {
+                    int w = espView.getWidth() > 0 ? espView.getWidth() : 1080;
+                    int h = espView.getHeight() > 0 ? espView.getHeight() : 1920;
+                    List<EspCanvasView.EspEntity> demo = new ArrayList<>();
+                    demo.add(new EspCanvasView.EspEntity(w * 0.5f, h * 0.45f, 110f, 170f, "TEST TARGET", Color.RED));
+                    espView.setHudText("ESP Bridge OK | " + w + "x" + h);
+                    espView.setEntities(demo);
+                }
+            }
+        });
+
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        lp1.rightMargin = dp(4);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, dp(36), 0.9f);
+        lp2.rightMargin = dp(4);
+        LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        btnRow.addView(reinjectBtn, lp1);
+        btnRow.addView(testEspBtn, lp2);
+        btnRow.addView(stopBtn, lp3);
+        panel.addView(btnRow);
+
+        wrapper.addView(pillBtn, new LinearLayout.LayoutParams(-2, -2));
+        wrapper.addView(panel, new LinearLayout.LayoutParams(dp(284), -2));
+        root.addView(wrapper);
+        menuRoot = root;
+
+        pillBtn.setOnTouchListener(new View.OnTouchListener() {
+            private int initX, initY;
+            private float startX, startY;
+            private boolean moved;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                switch (ev.getAction()) {
+                    case MotionEvent.ACTION_DOWN:
+                        initX = menuParams.x;
+                        initY = menuParams.y;
+                        startX = ev.getRawX();
+                        startY = ev.getRawY();
+                        moved = false;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        float dx = ev.getRawX() - startX;
+                        float dy = ev.getRawY() - startY;
+                        if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+                            moved = true;
+                            menuParams.x = Math.max(0, Math.round(initX + dx));
+                            menuParams.y = Math.max(0, Math.round(initY + dy));
+                            wm.updateViewLayout(menuRoot, menuParams);
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if (!moved) {
+                            panel.setVisibility(panel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                        }
+                        return true;
+                }
+                return false;
+            }
+        });
+
+        wm.addView(menuRoot, menuParams);
+    }
+
+    private String readFileText(String path) {
+        if (path == null || path.isEmpty()) return "";
+        try {
+            File f = new File(path);
+            if (f.exists() && f.canRead()) {
+                byte[] buf = new byte[8192];
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                FileInputStream fis = new FileInputStream(f);
+                int n;
+                while ((n = fis.read(buf)) > 0) {
+                    bos.write(buf, 0, n);
+                }
+                fis.close();
+                if (bos.size() > 0) {
+                    return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "cat '" + path.replace("'", "'\\''") + "'"});
+            java.io.InputStream is = p.getInputStream();
+            byte[] buf = new byte[8192];
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+            }
+            p.waitFor();
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void loadJsConfigMenu() {
+        jsConfigMap.clear();
+        final String content = readFileText(scriptPath);
+        Matcher blockM = Pattern.compile("const\\s+CONFIG\\s*=\\s*\\{([\\s\\S]*?)\\};").matcher(content);
+        if (blockM.find()) {
+            String block = blockM.group(1);
+            Matcher itemM = Pattern.compile("([A-Z0-9_]+)\\s*:\\s*(true|false|[0-9]+(?:\\.[0-9]+)?)").matcher(block);
+            while (itemM.find()) {
+                jsConfigMap.put(itemM.group(1), itemM.group(2));
+            }
+        }
+
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (jsMenuContainer == null) return;
+                jsMenuContainer.removeAllViews();
+                if (jsConfigMap.isEmpty()) {
+                    TextView empty = new TextView(OverlayService.this);
+                    String name = scriptPath.isEmpty() ? "(kosong)" : new File(scriptPath).getName();
+                    empty.setText("(Tidak ada CONFIG di " + name + ", len=" + content.length() + ")");
+                    empty.setTextColor(Color.parseColor("#94A3B8"));
+                    empty.setTextSize(11);
+                    jsMenuContainer.addView(empty);
+                    return;
+                }
+
+                for (final Map.Entry<String, String> entry : jsConfigMap.entrySet()) {
+                    final String key = entry.getKey();
+                    final String val = entry.getValue();
+                    if ("true".equals(val) || "false".equals(val)) {
+                        Switch sw = new Switch(OverlayService.this);
+                        sw.setText(key + "  ");
+                        sw.setTextColor(Color.WHITE);
+                        sw.setTextSize(11);
+                        sw.setChecked("true".equals(val));
+                        sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                            @Override
+                            public void onCheckedChanged(CompoundButton b, boolean isChecked) {
+                                jsConfigMap.put(key, isChecked ? "true" : "false");
+                                sendCommandToJs("CMD:SET:" + key + "=" + (isChecked ? "true" : "false"));
+                            }
+                        });
+                        jsMenuContainer.addView(sw);
+                    } else {
+                        final TextView numLabel = new TextView(OverlayService.this);
+                        numLabel.setText(key + ": " + val);
+                        numLabel.setTextColor(Color.parseColor("#E2E8F0"));
+                        numLabel.setTextSize(11);
+                        numLabel.setPadding(0, dp(4), 0, 0);
+                        jsMenuContainer.addView(numLabel);
+
+                        double parsed = 1.0;
+                        try { parsed = Double.parseDouble(val); } catch (Exception ignored) {}
+
+                        final boolean isFrac = key.contains("FOV") || key.contains("SMOOTH") || parsed <= 1.0;
+                        final boolean isDist = !isFrac && key.contains("DISTANCE");
+                        final double minVal = isFrac ? 0.05 : (isDist ? 20.0 : 0.5);
+                        final double stepVal = isFrac ? 0.01 : (isDist ? 10.0 : 0.5);
+                        final int maxSteps = isFrac ? 95 : (isDist ? 48 : 99);
+
+                        int initProg = (int) Math.round((parsed - minVal) / stepVal);
+                        if (initProg < 0) initProg = 0;
+                        if (initProg > maxSteps) initProg = maxSteps;
+
+                        SeekBar sb = new SeekBar(OverlayService.this);
+                        sb.setMax(maxSteps);
+                        sb.setProgress(initProg);
+                        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                            @Override
+                            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                                double v = minVal + progress * stepVal;
+                                String formatted;
+                                if (isFrac) {
+                                    formatted = String.format(Locale.US, "%.2f", v);
+                                } else if (isDist) {
+                                    formatted = String.valueOf((int) Math.round(v));
+                                } else {
+                                    formatted = String.format(Locale.US, "%.1f", v);
+                                }
+                                jsConfigMap.put(key, formatted);
+                                numLabel.setText(key + ": " + formatted);
+                                if (fromUser && "AIM_FOV".equals(key) && espView != null) {
+                                    espView.setFovRadius((float) v);
+                                }
+                            }
+                            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+                            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+                        });
+                        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, dp(26));
+                        slp.bottomMargin = dp(4);
+                        jsMenuContainer.addView(sb, slp);
+                    }
+                }
+            }
+        });
+    }
+
+    private void saveJsConfigToFile() {
+        if (jsConfigMap.isEmpty() || scriptPath.isEmpty()) return;
+        try {
+            String content = readFileText(scriptPath);
+            if (content.isEmpty()) return;
+            for (Map.Entry<String, String> e : jsConfigMap.entrySet()) {
+                content = content.replaceAll(
+                        "(" + Pattern.quote(e.getKey()) + "\\s*:\\s*)(true|false|[0-9]+(?:\\.[0-9]+)?)",
+                        "$1" + e.getValue()
+                );
+            }
+            try {
+                FileOutputStream fos = new FileOutputStream(new File(scriptPath), false);
+                fos.write(content.getBytes(StandardCharsets.UTF_8));
+                fos.close();
+                appendLog("[Config] Disimpan ke .js");
+            } catch (Exception directErr) {
+                String b64 = android.util.Base64.encodeToString(
+                        content.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                String escapedPath = scriptPath.replace("'", "'\\''");
+                Process p = Runtime.getRuntime().exec(new String[]{
+                        "su", "-c", "echo '" + b64 + "' | base64 -d > '" + escapedPath + "'"
+                });
+                int rc = p.waitFor();
+                if (rc == 0) {
+                    appendLog("[Config] Disimpan ke .js (root)");
+                } else {
+                    appendLog("[ERR] Gagal simpan config: " + directErr.getMessage());
+                }
+            }
+        } catch (Exception e) {
+            appendLog("[ERR] Gagal simpan config: " + e.getMessage());
+        }
+    }
+
+    private void appendLog(final String line) {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (logBuffer.length() > 4000) {
+                    logBuffer.delete(0, 2000);
+                }
+                logBuffer.append(line).append("\n");
+                if (logView != null) {
+                    logView.setText(logBuffer.toString());
+                    logScroll.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            logScroll.fullScroll(View.FOCUS_DOWN);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private void stopFridaProcessSync() {
+        if (fridaProcess != null) {
+            try { fridaProcess.destroy(); } catch (Exception ignored) {}
+            fridaProcess = null;
+        }
+        try {
+            Runtime.getRuntime().exec(new String[]{"su", "-c", "pkill -9 -x frida-inject 2>/dev/null"}).waitFor();
+        } catch (Exception ignored) {}
+    }
+
+    private void stopFridaProcessAsync() {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                stopFridaProcessSync();
+            }
+        }).start();
+    }
+
+    private void launchAndInject() {
+        if (scriptPath.isEmpty() || targetPkg.isEmpty()) {
+            appendLog("[Error] Pilih process & script JS dulu.");
+            return;
+        }
+        appendLog("[Inject] Target: " + targetPkg + " (PID: " + targetPid + ")");
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    // Kill previous frida-inject synchronously BEFORE starting new one!
+                    stopFridaProcessSync();
+                    Thread.sleep(200);
+
+                    String cmd;
+                    if (scriptPath.endsWith(".so")) {
+                        String prep = "if [ -f /storage/emulated/0/Documents/frdjs/so_injector ]; then "
+                                + "cp /storage/emulated/0/Documents/frdjs/so_injector /data/local/tmp/so_injector && chmod 755 /data/local/tmp/so_injector; fi; "
+                                + "cp \"" + scriptPath + "\" /data/local/tmp/active_mod.so && chmod 755 /data/local/tmp/active_mod.so; ";
+                        if (targetPid > 0) {
+                            cmd = prep + "/data/local/tmp/so_injector " + targetPid + " /data/local/tmp/active_mod.so";
+                        } else {
+                            cmd = prep + "monkey -p " + targetPkg + " -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; "
+                                    + "while [ -z \"$(pidof " + targetPkg + ")\" ]; do sleep 0.5; done; sleep 4; "
+                                    + "/data/local/tmp/so_injector $(pidof " + targetPkg + ") /data/local/tmp/active_mod.so";
+                        }
+                    } else if (targetPid > 0) {
+                        cmd = "/data/local/tmp/frida-inject -p " + targetPid + " -s \"" + scriptPath + "\"";
+                    } else {
+                        cmd = "monkey -p " + targetPkg + " -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; "
+                                + "while [ -z \"$(pidof " + targetPkg + ")\" ]; do sleep 0.5; done; sleep 4; "
+                                + "/data/local/tmp/frida-inject -p $(pidof " + targetPkg + ") -s \"" + scriptPath + "\"";
+                    }
+                    fridaProcess = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
+                    final BufferedReader err = new BufferedReader(new InputStreamReader(fridaProcess.getErrorStream()));
+                    new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                String eLine;
+                                while ((eLine = err.readLine()) != null) {
+                                    appendLog("[ERR] " + eLine);
+                                }
+                            } catch (Exception ignored) {}
+                        }
+                    }).start();
+
+                    BufferedReader br = new BufferedReader(new InputStreamReader(fridaProcess.getInputStream()));
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        appendLog(line);
+                    }
+                    int exitCode = fridaProcess.waitFor();
+                    appendLog("[Frida] Selesai (exit=" + exitCode + ")");
+                } catch (Exception e) {
+                    appendLog("[ERR] " + e.getMessage());
+                }
+            }
+        }).start();
+    }
+
+    private void startBridgeServer() {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String lastErr = "";
+                while (running) {
+                    try {
+                        bridgeServer = new ServerSocket();
+                        bridgeServer.setReuseAddress(true);
+                        bridgeServer.bind(new java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), BRIDGE_PORT), 16);
+                        lastErr = "";
+                        appendLog("[Bridge] Listening 127.0.0.1:" + BRIDGE_PORT);
+                        while (running) {
+                            final Socket client = bridgeServer.accept();
+                            new Thread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    handleBridgeClient(client);
+                                }
+                            }).start();
+                        }
+                    } catch (Exception e) {
+                        String msg = e.getMessage() != null ? e.getMessage() : e.toString();
+                        if (!msg.equals(lastErr)) {
+                            lastErr = msg;
+                            appendLog("[Bridge ERR] " + msg);
+                        }
+                        try { if (bridgeServer != null) bridgeServer.close(); } catch (Exception ignored) {}
+                        if (msg.contains("EPERM") || msg.contains("Permission denied") || e instanceof SecurityException) {
+                            appendLog("[Bridge] Fallback ke RootBridge (su)...");
+                            runRootBridgeFallback();
+                        }
+                        try { Thread.sleep(3000); } catch (InterruptedException ignored) {}
+                    }
+                }
+            }
+        }).start();
+    }
+
+    private void runRootBridgeFallback() {
+        try {
+            stopRootBridgeSync();
+            String apkPath = getPackageCodePath().replace("'", "'\\''");
+            String cmd = "if command -v app_process >/dev/null 2>&1; then "
+                    + "CLASSPATH='" + apkPath + "' app_process / com.frida.overlay.RootBridge " + BRIDGE_PORT + "; "
+                    + "else dalvikvm -cp '" + apkPath + "' com.frida.overlay.RootBridge " + BRIDGE_PORT + "; fi";
+            bridgeRootProcess = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
+            rootBridgeIn = bridgeRootProcess.getOutputStream();
+            final BufferedReader err = new BufferedReader(new InputStreamReader(bridgeRootProcess.getErrorStream()));
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        String eLine;
+                        while (running && (eLine = err.readLine()) != null) {
+                            if (!eLine.trim().isEmpty()) {
+                                appendLog("[RootBridge ERR] " + eLine);
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }).start();
+
+            BufferedReader br = new BufferedReader(new InputStreamReader(bridgeRootProcess.getInputStream()));
+            String line;
+            while (running && (line = br.readLine()) != null) {
+                dispatchBridgeLine(line);
+            }
+        } catch (Exception ex) {
+            appendLog("[RootBridge ERR] " + ex.getMessage());
+        } finally {
+            stopRootBridgeSync();
+        }
+    }
+
+    private void stopRootBridgeSync() {
+        rootBridgeIn = null;
+        if (bridgeRootProcess != null) {
+            try { bridgeRootProcess.destroy(); } catch (Exception ignored) {}
+            bridgeRootProcess = null;
+        }
+        try {
+            Runtime.getRuntime().exec(new String[]{"su", "-c", "pkill -f com.frida.overlay.RootBridge 2>/dev/null"}).waitFor();
+        } catch (Exception ignored) {}
+    }
+
+    private void sendCommandToJs(final String cmd) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    OutputStream out = rootBridgeIn != null ? rootBridgeIn : directClientOut;
+                    if (out == null) {
+                        appendLog("[TP] Bridge belum terhubung ke JS!");
+                        return;
+                    }
+                    synchronized (out) {
+                        out.write((cmd + "\n").getBytes(StandardCharsets.UTF_8));
+                        out.flush();
+                    }
+                } catch (Exception e) {
+                    appendLog("[TP ERR] " + e.getMessage());
+                }
+            }
+        }).start();
+    }
+
+    private void updateLootListUi(final String lootsPayload) {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (lootListContainer == null) return;
+                lootListContainer.removeAllViews();
+                if (lootsPayload == null || lootsPayload.trim().isEmpty()) {
+                    if (lootCountTv != null) lootCountTv.setText("Loot Box (0) - Klik untuk TP:");
+                    return;
+                }
+                String[] entries = lootsPayload.split(";");
+                int count = 0;
+                for (String entry : entries) {
+                    if (entry.isEmpty()) continue;
+                    String[] p = entry.split("\\|");
+                    if (p.length < 5) continue;
+                    final String name = p[0];
+                    final String sx = p[1];
+                    final String sy = p[2];
+                    final String sz = p[3];
+                    final String dist = p[4];
+                    count++;
+                    Button b = new Button(OverlayService.this);
+                    b.setText("[" + dist + "m] " + name + " (" + sx + ", " + sy + ", " + sz + ")");
+                    b.setTextColor(Color.WHITE);
+                    b.setTextSize(10);
+                    b.setAllCaps(false);
+                    b.setBackground(roundedBg(0xFF1E293B, 0xFF334155, 6));
+                    b.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            sendCommandToJs("CMD:TP_COORD:" + sx + "," + sy + "," + sz);
+                        }
+                    });
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(32));
+                    lp.bottomMargin = dp(4);
+                    lootListContainer.addView(b, lp);
+                }
+                if (lootCountTv != null) {
+                    lootCountTv.setText("Loot Box (" + count + ") - Klik untuk TP:");
+                }
+            }
+        });
+    }
+
+    private void dispatchBridgeLine(String line) {
+        if (line == null) return;
+        if (line.startsWith("ESP:")) {
+            applyEspJson(line.substring(4));
+        } else if (line.startsWith("LOOTS:")) {
+            updateLootListUi(line.substring(6));
+        } else if (line.startsWith("HUD:")) {
+            if (espView != null) espView.setHudText(line.substring(4));
+        } else if (line.startsWith("FOV:")) {
+            try {
+                if (espView != null) espView.setFovRadius(Float.parseFloat(line.substring(4).trim()));
+            } catch (Exception ignored) {}
+        } else if (line.startsWith("LOG:")) {
+            appendLog(line.substring(4));
+        }
+    }
+
+    private void applyEspJson(String jsonStr) {
+        try {
+            JSONArray arr = new JSONArray(jsonStr);
+            int vw = (espView != null && espView.getWidth() > 0) ? espView.getWidth() : 1080;
+            int vh = (espView != null && espView.getHeight() > 0) ? espView.getHeight() : 1920;
+            List<EspCanvasView.EspEntity> list = new ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                boolean norm = o.optBoolean("norm", false);
+                float x = (float) o.optDouble("x", 0) * (norm ? vw : 1f);
+                float y = (float) o.optDouble("y", 0) * (norm ? vh : 1f);
+                float w = (float) o.optDouble("w", norm ? 0.05 : 60) * (norm ? vw : 1f);
+                float h = (float) o.optDouble("h", norm ? 0.10 : 90) * (norm ? vh : 1f);
+                String label = o.optString("label", "");
+                int color = Color.RED;
+                try { color = Color.parseColor(o.optString("color", "#EF4444")); } catch (Exception ignored) {}
+                float[] bones = null;
+                JSONArray bonesArr = o.optJSONArray("bones");
+                if (bonesArr != null && bonesArr.length() >= 4) {
+                    int len = bonesArr.length() - (bonesArr.length() % 4);
+                    bones = new float[len];
+                    for (int b = 0; b < len; b += 4) {
+                        bones[b] = (float) bonesArr.optDouble(b, 0) * (norm ? vw : 1f);
+                        bones[b + 1] = (float) bonesArr.optDouble(b + 1, 0) * (norm ? vh : 1f);
+                        bones[b + 2] = (float) bonesArr.optDouble(b + 2, 0) * (norm ? vw : 1f);
+                        bones[b + 3] = (float) bonesArr.optDouble(b + 3, 0) * (norm ? vh : 1f);
+                    }
+                }
+                list.add(new EspCanvasView.EspEntity(x, y, w, h, label, color, bones));
+            }
+            if (espView != null) espView.setEntities(list);
+        } catch (Exception ignored) {}
+    }
+
+    private void handleBridgeClient(Socket client) {
+        try {
+            BufferedReader br = new BufferedReader(new InputStreamReader(client.getInputStream()));
+            String reqLine = br.readLine();
+            if (reqLine == null) {
+                client.close();
+                return;
+            }
+
+            // Raw persistent line protocol: ESP:[...]\n, HUD:text\n, FOV:0.16\n, LOG:text\n, LOOTS:...\n
+            if (reqLine.startsWith("ESP:") || reqLine.startsWith("HUD:") || reqLine.startsWith("FOV:") || reqLine.startsWith("LOG:") || reqLine.startsWith("LOOTS:")) {
+                directClientOut = client.getOutputStream();
+                String line = reqLine;
+                do {
+                    dispatchBridgeLine(line);
+                } while (running && (line = br.readLine()) != null);
+                client.close();
+                return;
+            }
+
+            // HTTP fallback
+            int contentLen = 0;
+            String header;
+            while ((header = br.readLine()) != null && !header.isEmpty()) {
+                if (header.toLowerCase().startsWith("content-length:")) {
+                    contentLen = Integer.parseInt(header.substring(15).trim());
+                }
+            }
+            String body = "";
+            if (contentLen > 0) {
+                char[] buf = new char[contentLen];
+                int read = br.read(buf, 0, contentLen);
+                if (read > 0) body = new String(buf, 0, read);
+            }
+
+            if (reqLine.contains("/esp") && !body.isEmpty()) {
+                applyEspJson(body);
+            } else if (reqLine.contains("/hud") && !body.isEmpty()) {
+                if (espView != null) espView.setHudText(body);
+            } else if (reqLine.contains("/log") && !body.isEmpty()) {
+                appendLog(body);
+            }
+
+            OutputStream os = client.getOutputStream();
+            byte[] resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK".getBytes();
+            os.write(resp);
+            os.flush();
+            client.close();
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        stopFridaProcessAsync();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                stopRootBridgeSync();
+            }
+        }).start();
+        try { if (bridgeServer != null) bridgeServer.close(); } catch (Exception ignored) {}
+        try { if (espView != null) wm.removeView(espView); } catch (Exception ignored) {}
+        try { if (menuRoot != null) wm.removeView(menuRoot); } catch (Exception ignored) {}
+        super.onDestroy();
+    }
+}
