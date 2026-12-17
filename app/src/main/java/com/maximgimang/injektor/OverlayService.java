@@ -521,15 +521,30 @@ public class OverlayService extends Service {
 
     private void loadJsConfigMenu() {
         jsConfigMap.clear();
-        final String content = readFileText(scriptPath);
-        Matcher blockM = Pattern.compile("const\\s+CONFIG\\s*=\\s*\\{([\\s\\S]*?)\\};").matcher(content);
-        if (blockM.find()) {
-            String block = blockM.group(1);
-            Matcher itemM = Pattern.compile("([A-Z0-9_]+)\\s*:\\s*(true|false|[0-9]+(?:\\.[0-9]+)?)").matcher(block);
-            while (itemM.find()) {
-                jsConfigMap.put(itemM.group(1), itemM.group(2));
+        String tmpContent = "";
+        if (scriptPath.endsWith(".so")) {
+            if (scriptPath.toLowerCase().contains("sausage")) {
+                jsConfigMap.put("ESP_OVERLAY", "true");
+                jsConfigMap.put("NO_RECOIL", "true");
+                jsConfigMap.put("AIM_ASSIST", "true");
+                jsConfigMap.put("AIM_FOV", "0.25");
+                jsConfigMap.put("AIM_SMOOTH", "0.35");
+            } else {
+                jsConfigMap.put("ESP_OVERLAY", "true");
+                jsConfigMap.put("AIM_ASSIST", "true");
+            }
+        } else {
+            tmpContent = readFileText(scriptPath);
+            Matcher blockM = Pattern.compile("const\\s+CONFIG\\s*=\\s*\\{([\\s\\S]*?)\\};").matcher(tmpContent);
+            if (blockM.find()) {
+                String block = blockM.group(1);
+                Matcher itemM = Pattern.compile("([A-Z0-9_]+)\\s*:\\s*(true|false|[0-9]+(?:\\.[0-9]+)?)").matcher(block);
+                while (itemM.find()) {
+                    jsConfigMap.put(itemM.group(1), itemM.group(2));
+                }
             }
         }
+        final String content = tmpContent;
 
         mainHandler.post(new Runnable() {
             @Override
