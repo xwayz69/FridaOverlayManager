@@ -534,6 +534,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("NO_RECOIL", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
                 jsConfigMap.put("AUTO_HS", "true");
+                jsConfigMap.put("BIG_HEAD", "true");
                 jsConfigMap.put("UNLI_AMMO", "true");
                 jsConfigMap.put("ENEMY_CANT_HIT", "true");
                 jsConfigMap.put("SKIP_ADS", "true");
