@@ -542,6 +542,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("AIM_SMOOTH", "0.35");
             } else if (scriptPath.toLowerCase().contains("lastisle")) {
                 jsConfigMap.put("ESP_OVERLAY", "true");
+                jsConfigMap.put("ESP_SHOW_TEAMMATE", "false");
                 jsConfigMap.put("AIM_ASSIST", "true");
                 jsConfigMap.put("AIM_LOCK", "true");
                 jsConfigMap.put("AIM_FOV", "0.25");
