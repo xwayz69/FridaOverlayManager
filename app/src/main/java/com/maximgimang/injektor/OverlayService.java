@@ -798,21 +798,22 @@ public class OverlayService extends Service {
                         String appCache = "/data/user/0/" + targetPkg + "/cache";
                         String prep = "setenforce 0 2>/dev/null; "
                                 + "cp \"" + injFile.getAbsolutePath() + "\" /data/local/tmp/so_injector && chmod 755 /data/local/tmp/so_injector; "
-                                + "MOD_DST=/data/local/tmp/active_mod.so; "
+                                + "cp \"" + modSrc + "\" /data/local/tmp/active_mod.so && chmod 755 /data/local/tmp/active_mod.so; ";
+                        String copyToAppCache = "MOD_DST=/data/local/tmp/active_mod.so; "
                                 + "if [ -d \"" + appCache + "\" ]; then "
                                 + "MOD_DST=\"" + appCache + "/active_mod.so\"; "
-                                + "cp \"" + modSrc + "\" \"$MOD_DST\" && chmod 755 \"$MOD_DST\"; "
+                                + "cp /data/local/tmp/active_mod.so \"$MOD_DST\" && chmod 755 \"$MOD_DST\"; "
                                 + "UID_GID=$(stat -c %u:%g \"" + appCache + "\" 2>/dev/null); [ -n \"$UID_GID\" ] && chown $UID_GID \"$MOD_DST\" 2>/dev/null; "
                                 + "chcon --reference=\"" + appCache + "\" \"$MOD_DST\" 2>/dev/null; "
-                                + "else cp \"" + modSrc + "\" \"$MOD_DST\" && chmod 755 \"$MOD_DST\"; fi; ";
+                                + "fi; ";
                         if (targetPid > 0) {
-                            cmd = prep + "/data/local/tmp/so_injector " + targetPid + " \"$MOD_DST\"";
+                            cmd = prep + copyToAppCache + "/data/local/tmp/so_injector " + targetPid + " \"$MOD_DST\"";
                         } else {
                             cmd = prep + "monkey -p " + targetPkg + " -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; "
                                     + "while [ -z \"$(pidof " + targetPkg + ")\" ]; do sleep 0.5; done; "
                                     + "P=$(pidof " + targetPkg + "); i=0; "
                                     + "while [ $i -lt 30 ] && ! grep -q libil2cpp.so /proc/$P/maps 2>/dev/null; do sleep 0.5; i=$((i+1)); done; "
-                                    + "sleep 2; /data/local/tmp/so_injector $P \"$MOD_DST\"";
+                                    + "sleep 2; " + copyToAppCache + "/data/local/tmp/so_injector $P \"$MOD_DST\"";
                         }
                     } else {
                         String jsSrc = scriptPath;
@@ -830,7 +831,7 @@ public class OverlayService extends Service {
                                     + "/data/local/tmp/frida-inject -p $(pidof " + targetPkg + ") -s \"" + jsSrc + "\"";
                         }
                     }
-                    fridaProcess = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
+                    fridaProcess = Runtime.getRuntime().exec(new String[]{"su", "--mount-master", "-c", cmd});
                     final BufferedReader err = new BufferedReader(new InputStreamReader(fridaProcess.getErrorStream()));
                     new Thread(new Runnable() {
                         @Override
