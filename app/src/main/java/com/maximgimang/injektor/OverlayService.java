@@ -554,6 +554,17 @@ public class OverlayService extends Service {
                 jsConfigMap.put("FAST_GATHER", "true");
                 jsConfigMap.put("NOCLIP_WALL", "false");
                 jsConfigMap.put("PLACE_EVERYWHERE", "false");
+            } else if (scriptPath.toLowerCase().contains("survivallast")) {
+                jsConfigMap.put("ESP_OVERLAY", "true");
+                jsConfigMap.put("ESP_PLAYER", "true");
+                jsConfigMap.put("ESP_ENEMY", "true");
+                jsConfigMap.put("ESP_LOOT", "true");
+                jsConfigMap.put("MULTIPLE_DMG", "true");
+                jsConfigMap.put("DAMAGE_MULT", "10.0");
+                jsConfigMap.put("GOD_MODE", "false");
+                jsConfigMap.put("FAST_LOOT", "true");
+                jsConfigMap.put("INF_STAMINA", "true");
+                jsConfigMap.put("INF_DURABLE", "true");
             } else if (scriptPath.toLowerCase().contains("luvplace")) {
                 jsConfigMap.put("AUTO_FILL_NOTES", "true");
                 jsConfigMap.put("ALWAYS_PERFECT", "true");
