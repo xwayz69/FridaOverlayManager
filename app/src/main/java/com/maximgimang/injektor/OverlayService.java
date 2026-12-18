@@ -683,7 +683,7 @@ public class OverlayService extends Service {
     }
 
     private void saveJsConfigToFile() {
-        if (jsConfigMap.isEmpty() || scriptPath.isEmpty()) return;
+        if (jsConfigMap.isEmpty() || scriptPath.isEmpty() || scriptPath.endsWith(".so") || scriptPath.startsWith("asset://")) return;
         try {
             String content = readFileText(scriptPath);
             if (content.isEmpty()) return;
