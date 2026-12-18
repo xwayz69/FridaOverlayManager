@@ -566,6 +566,7 @@ public class OverlayService extends Service {
             } else if (scriptPath.toLowerCase().contains("luvplace")) {
                 jsConfigMap.put("AUTO_FILL_NOTES", "true");
                 jsConfigMap.put("ALWAYS_PERFECT", "true");
+                jsConfigMap.put("LEGIT_MODE", "true");
                 jsConfigMap.put("PURE_PERFECT", "true");
                 jsConfigMap.put("ROYAL_PERFECT", "false");
                 jsConfigMap.put("NO_REVERSE", "true");
