@@ -795,8 +795,9 @@ public class OverlayService extends Service {
                             extractAsset(assetName, modFile);
                             modSrc = modFile.getAbsolutePath();
                         }
-                        String prep = "cp \"" + injFile.getAbsolutePath() + "\" /data/local/tmp/so_injector && chmod 755 /data/local/tmp/so_injector; "
-                                + "cp \"" + modSrc + "\" /data/local/tmp/active_mod.so && chmod 755 /data/local/tmp/active_mod.so; ";
+                        String prep = "setenforce 0 2>/dev/null; "
+                                + "cp \"" + injFile.getAbsolutePath() + "\" /data/local/tmp/so_injector && chmod 755 /data/local/tmp/so_injector; "
+                                + "cp \"" + modSrc + "\" /data/local/tmp/active_mod.so && chmod 755 /data/local/tmp/active_mod.so && chcon u:object_r:apk_data_file:s0 /data/local/tmp/active_mod.so 2>/dev/null; ";
                         if (targetPid > 0) {
                             cmd = prep + "/data/local/tmp/so_injector " + targetPid + " /data/local/tmp/active_mod.so";
                         } else {
