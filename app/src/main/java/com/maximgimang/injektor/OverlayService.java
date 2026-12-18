@@ -568,6 +568,8 @@ public class OverlayService extends Service {
                 jsConfigMap.put("ALWAYS_PERFECT", "true");
                 jsConfigMap.put("PURE_PERFECT", "true");
                 jsConfigMap.put("ROYAL_PERFECT", "false");
+                jsConfigMap.put("PUZZLE_AUTO_SOLVE", "true");
+                jsConfigMap.put("SKIP_ADS", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
