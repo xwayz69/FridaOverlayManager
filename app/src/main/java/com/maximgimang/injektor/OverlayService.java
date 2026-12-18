@@ -633,11 +633,12 @@ public class OverlayService extends Service {
                         double parsed = 1.0;
                         try { parsed = Double.parseDouble(val); } catch (Exception ignored) {}
 
-                        final boolean isFrac = key.contains("FOV") || key.contains("SMOOTH") || parsed <= 1.0;
-                        final boolean isDist = !isFrac && key.contains("DISTANCE");
-                        final double minVal = isFrac ? 0.05 : (isDist ? 20.0 : 0.5);
-                        final double stepVal = isFrac ? 0.01 : (isDist ? 10.0 : 0.5);
-                        final int maxSteps = isFrac ? 95 : (isDist ? 48 : 99);
+                        final boolean isSpeed = key.contains("SPEED");
+                        final boolean isFrac = !isSpeed && (key.contains("FOV") || key.contains("SMOOTH") || parsed <= 1.0);
+                        final boolean isDist = !isFrac && !isSpeed && key.contains("DISTANCE");
+                        final double minVal = isFrac ? 0.05 : (isSpeed ? 0.5 : (isDist ? 20.0 : 0.5));
+                        final double stepVal = isFrac ? 0.01 : (isSpeed ? 0.1 : (isDist ? 10.0 : 0.5));
+                        final int maxSteps = isFrac ? 95 : (isSpeed ? 45 : (isDist ? 48 : 99));
 
                         int initProg = (int) Math.round((parsed - minVal) / stepVal);
                         if (initProg < 0) initProg = 0;
