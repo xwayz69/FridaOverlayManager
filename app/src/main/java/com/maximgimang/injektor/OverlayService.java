@@ -802,8 +802,10 @@ public class OverlayService extends Service {
                             cmd = prep + "/data/local/tmp/so_injector " + targetPid + " /data/local/tmp/active_mod.so";
                         } else {
                             cmd = prep + "monkey -p " + targetPkg + " -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; "
-                                    + "while [ -z \"$(pidof " + targetPkg + ")\" ]; do sleep 0.5; done; sleep 4; "
-                                    + "/data/local/tmp/so_injector $(pidof " + targetPkg + ") /data/local/tmp/active_mod.so";
+                                    + "while [ -z \"$(pidof " + targetPkg + ")\" ]; do sleep 0.5; done; "
+                                    + "P=$(pidof " + targetPkg + "); i=0; "
+                                    + "while [ $i -lt 30 ] && ! grep -q libil2cpp.so /proc/$P/maps 2>/dev/null; do sleep 0.5; i=$((i+1)); done; "
+                                    + "sleep 2; /data/local/tmp/so_injector $P /data/local/tmp/active_mod.so";
                         }
                     } else {
                         String jsSrc = scriptPath;
