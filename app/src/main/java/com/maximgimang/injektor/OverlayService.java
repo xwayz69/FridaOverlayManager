@@ -576,6 +576,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("ALWAYS_FEVER", "true");
                 jsConfigMap.put("PUZZLE_AUTO_SOLVE", "true");
                 jsConfigMap.put("SKIP_ADS", "true");
+                jsConfigMap.put("AUTO_STAGE", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
