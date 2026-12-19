@@ -349,8 +349,14 @@ public class OverlayService extends Service {
         tpRow.addView(tpLootBtn, tlp3);
         tabTp.addView(tpRow);
 
+        LinearLayout sortRow = new LinearLayout(this);
+        sortRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        srLp.topMargin = dp(6);
+
         Button autoSortBtn = new Button(this);
-        autoSortBtn.setText("Auto Sort Storage (By Type)");
+        autoSortBtn.setText("Auto Sort Storage");
         autoSortBtn.setTextColor(Color.WHITE);
         autoSortBtn.setTextSize(11);
         autoSortBtn.setBackground(roundedBg(0xFF047857, 0, 6));
@@ -360,10 +366,25 @@ public class OverlayService extends Service {
                 sendCommandToJs("CMD:AUTO_SORT");
             }
         });
-        LinearLayout.LayoutParams asLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(34));
-        asLp.topMargin = dp(6);
-        tabTp.addView(autoSortBtn, asLp);
+
+        Button putAllBtn = new Button(this);
+        putAllBtn.setText("Put All -> Crate");
+        putAllBtn.setTextColor(Color.WHITE);
+        putAllBtn.setTextSize(11);
+        putAllBtn.setBackground(roundedBg(0xFF7C3AED, 0, 6));
+        putAllBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sendCommandToJs("CMD:PUT_ALL");
+            }
+        });
+
+        LinearLayout.LayoutParams asLp1 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        asLp1.rightMargin = dp(4);
+        LinearLayout.LayoutParams asLp2 = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        sortRow.addView(autoSortBtn, asLp1);
+        sortRow.addView(putAllBtn, asLp2);
+        tabTp.addView(sortRow, srLp);
 
         lootCountTv = new TextView(this);
         lootCountTv.setText("Loot Box (0) - Klik untuk TP:");
