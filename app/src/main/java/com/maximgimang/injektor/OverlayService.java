@@ -349,6 +349,22 @@ public class OverlayService extends Service {
         tpRow.addView(tpLootBtn, tlp3);
         tabTp.addView(tpRow);
 
+        Button autoSortBtn = new Button(this);
+        autoSortBtn.setText("Auto Sort Storage (By Type)");
+        autoSortBtn.setTextColor(Color.WHITE);
+        autoSortBtn.setTextSize(11);
+        autoSortBtn.setBackground(roundedBg(0xFF047857, 0, 6));
+        autoSortBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sendCommandToJs("CMD:AUTO_SORT");
+            }
+        });
+        LinearLayout.LayoutParams asLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(34));
+        asLp.topMargin = dp(6);
+        tabTp.addView(autoSortBtn, asLp);
+
         lootCountTv = new TextView(this);
         lootCountTv.setText("Loot Box (0) - Klik untuk TP:");
         lootCountTv.setTextColor(Color.parseColor("#FBBF24"));
@@ -566,6 +582,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("SPEED_HACK", "true");
                 jsConfigMap.put("SPEED_MULT", "1.6");
                 jsConfigMap.put("NO_COOLDOWN", "true");
+                jsConfigMap.put("AUTO_SORT", "true");
             } else if (scriptPath.toLowerCase().contains("luvplace")) {
                 jsConfigMap.put("AUTO_FILL_NOTES", "true");
                 jsConfigMap.put("ALWAYS_PERFECT", "true");
