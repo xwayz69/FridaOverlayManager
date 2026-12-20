@@ -61,6 +61,7 @@ public class OverlayService extends Service {
     private EspCanvasView espView;
     private WindowManager.LayoutParams espParams;
     private boolean espFullScreen = false;
+    private volatile float currentFov = 0f;
     private View menuRoot;
     private WindowManager.LayoutParams menuParams;
     private LinearLayout jsMenuContainer;
@@ -651,6 +652,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("SPEED_MULT", "1.5");
                 jsConfigMap.put("NO_FOG", "true");
                 jsConfigMap.put("NO_COOLDOWN", "true");
+                jsConfigMap.put("FAST_LOOT", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
@@ -1099,7 +1101,10 @@ public class OverlayService extends Service {
             if (espView != null) espView.setHudText(line.substring(4));
         } else if (line.startsWith("FOV:")) {
             try {
-                if (espView != null) espView.setFovRadius(Float.parseFloat(line.substring(4).trim()));
+                float fv = Float.parseFloat(line.substring(4).trim());
+                currentFov = fv;
+                updateEspWindowBounds(fv > 0.005f);
+                if (espView != null) espView.setFovRadius(fv);
             } catch (Exception ignored) {}
         } else if (line.startsWith("LOG:")) {
             appendLog(line.substring(4));
@@ -1109,7 +1114,7 @@ public class OverlayService extends Service {
     private void applyEspJson(String jsonStr) {
         try {
             JSONArray arr = new JSONArray(jsonStr);
-            updateEspWindowBounds(arr.length() > 0);
+            updateEspWindowBounds(arr.length() > 0 || currentFov > 0.005f);
             android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
             int vw = (espView != null && espView.getWidth() > 0) ? espView.getWidth() : dm.widthPixels;
             int vh = (espView != null && espView.getHeight() > dp(60)) ? espView.getHeight() : dm.heightPixels;
