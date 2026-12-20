@@ -638,6 +638,19 @@ public class OverlayService extends Service {
                 jsConfigMap.put("PUZZLE_AUTO_SOLVE", "true");
                 jsConfigMap.put("SKIP_ADS", "true");
                 jsConfigMap.put("AUTO_STAGE", "true");
+            } else if (scriptPath.toLowerCase().contains("greedgame")) {
+                jsConfigMap.put("ESP_OVERLAY", "true");
+                jsConfigMap.put("ESP_PLAYER", "true");
+                jsConfigMap.put("ESP_MONSTER", "true");
+                jsConfigMap.put("ESP_LOOT", "true");
+                jsConfigMap.put("ESP_MAX_DISTANCE", "120.0");
+                jsConfigMap.put("AIM_ASSIST", "false");
+                jsConfigMap.put("AIM_FOV", "0.25");
+                jsConfigMap.put("AIM_SMOOTH", "0.35");
+                jsConfigMap.put("SPEED_HACK", "false");
+                jsConfigMap.put("SPEED_MULT", "1.5");
+                jsConfigMap.put("NO_FOG", "true");
+                jsConfigMap.put("NO_COOLDOWN", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
