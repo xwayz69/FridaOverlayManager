@@ -642,7 +642,6 @@ public class OverlayService extends Service {
             } else if (scriptPath.toLowerCase().contains("greedgame")) {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("ESP_PLAYER", "true");
-                jsConfigMap.put("ESP_MONSTER", "true");
                 jsConfigMap.put("ESP_LOOT", "true");
                 jsConfigMap.put("ESP_MAX_DISTANCE", "120.0");
                 jsConfigMap.put("AIM_ASSIST", "false");
