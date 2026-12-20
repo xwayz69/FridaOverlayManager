@@ -650,6 +650,11 @@ public class OverlayService extends Service {
                 jsConfigMap.put("SPEED_HACK", "false");
                 jsConfigMap.put("SPEED_MULT", "1.5");
                 jsConfigMap.put("NO_FOG", "true");
+                jsConfigMap.put("ANTI_STEALTH", "true");
+                jsConfigMap.put("NO_SHAKE", "true");
+                jsConfigMap.put("CAM_ZOOM", "false");
+                jsConfigMap.put("CAM_DIST", "6.0");
+                jsConfigMap.put("CAM_FOV", "70.0");
                 jsConfigMap.put("NO_COOLDOWN", "true");
                 jsConfigMap.put("FAST_LOOT", "true");
             } else {
