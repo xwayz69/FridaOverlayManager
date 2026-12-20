@@ -62,6 +62,7 @@ public class OverlayService extends Service {
     private WindowManager.LayoutParams espParams;
     private boolean espFullScreen = false;
     private volatile float currentFov = 0f;
+    private volatile boolean hasEspEntities = false;
     private View menuRoot;
     private WindowManager.LayoutParams menuParams;
     private LinearLayout jsMenuContainer;
@@ -1107,7 +1108,7 @@ public class OverlayService extends Service {
             try {
                 float fv = Float.parseFloat(line.substring(4).trim());
                 currentFov = fv;
-                updateEspWindowBounds(fv > 0.005f);
+                updateEspWindowBounds(hasEspEntities || fv > 0.005f);
                 if (espView != null) espView.setFovRadius(fv);
             } catch (Exception ignored) {}
         } else if (line.startsWith("LOG:")) {
@@ -1118,7 +1119,8 @@ public class OverlayService extends Service {
     private void applyEspJson(String jsonStr) {
         try {
             JSONArray arr = new JSONArray(jsonStr);
-            updateEspWindowBounds(arr.length() > 0 || currentFov > 0.005f);
+            hasEspEntities = (arr.length() > 0);
+            updateEspWindowBounds(hasEspEntities || currentFov > 0.005f);
             android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
             int vw = (espView != null && espView.getWidth() > 0) ? espView.getWidth() : dm.widthPixels;
             int vh = (espView != null && espView.getHeight() > dp(60)) ? espView.getHeight() : dm.heightPixels;
