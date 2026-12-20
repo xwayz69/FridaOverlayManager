@@ -850,7 +850,7 @@ public class OverlayService extends Service {
             fridaProcess = null;
         }
         try {
-            Runtime.getRuntime().exec(new String[]{"su", "-c", "pkill -9 -x frida-inject 2>/dev/null"}).waitFor();
+            Runtime.getRuntime().exec(new String[]{"su", "-c", "pkill -9 -x frida-inject 2>/dev/null; pkill -9 -x ext_reader 2>/dev/null"}).waitFor();
         } catch (Exception ignored) {}
     }
 
@@ -892,7 +892,26 @@ public class OverlayService extends Service {
                     Thread.sleep(200);
 
                     String cmd;
-                    if (scriptPath.endsWith(".so")) {
+                    if (scriptPath.toLowerCase().contains("_ext.so")) {
+                        String modSrc = scriptPath;
+                        if (scriptPath.startsWith("asset://")) {
+                            String assetName = scriptPath.substring(8);
+                            File modFile = new File(getFilesDir(), "ext_reader");
+                            extractAsset(assetName, modFile);
+                            modSrc = modFile.getAbsolutePath();
+                        }
+                        String prep = "setenforce 0 2>/dev/null; "
+                                + "cp \"" + modSrc + "\" /data/local/tmp/ext_reader && chmod 755 /data/local/tmp/ext_reader; ";
+                        if (targetPid > 0) {
+                            cmd = prep + "/data/local/tmp/ext_reader " + targetPid;
+                        } else {
+                            cmd = prep + "monkey -p " + targetPkg + " -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; "
+                                    + "while [ -z \"$(pidof " + targetPkg + ")\" ]; do sleep 0.5; done; "
+                                    + "P=$(pidof " + targetPkg + "); i=0; "
+                                    + "while [ $i -lt 30 ] && ! grep -q libil2cpp.so /proc/$P/maps 2>/dev/null; do sleep 0.5; i=$((i+1)); done; "
+                                    + "sleep 1; /data/local/tmp/ext_reader $P";
+                        }
+                    } else if (scriptPath.endsWith(".so")) {
                         File injFile = new File(getFilesDir(), "so_injector");
                         extractAsset("so_injector", injFile);
                         String modSrc = scriptPath;
