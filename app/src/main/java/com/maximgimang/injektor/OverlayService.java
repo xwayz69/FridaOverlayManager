@@ -646,6 +646,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("ESP_LOOT", "true");
                 jsConfigMap.put("ESP_MAX_DISTANCE", "120.0");
                 jsConfigMap.put("AIM_ASSIST", "false");
+                jsConfigMap.put("AUTO_HS", "true");
                 jsConfigMap.put("AIM_FOV", "0.25");
                 jsConfigMap.put("AIM_SMOOTH", "0.35");
                 jsConfigMap.put("SPEED_HACK", "false");
