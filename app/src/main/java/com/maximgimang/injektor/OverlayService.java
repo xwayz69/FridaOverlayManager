@@ -906,9 +906,12 @@ public class OverlayService extends Service {
                             cmd = prep + "/data/local/tmp/ext_reader " + targetPid;
                         } else {
                             cmd = prep + "monkey -p " + targetPkg + " -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; "
-                                    + "while [ -z \"$(pidof " + targetPkg + ")\" ]; do sleep 0.5; done; "
-                                    + "P=$(pidof " + targetPkg + "); i=0; "
-                                    + "while [ $i -lt 30 ] && ! grep -q libil2cpp.so /proc/$P/maps 2>/dev/null; do sleep 0.5; i=$((i+1)); done; "
+                                    + "P=''; i=0; "
+                                    + "while [ $i -lt 40 ] && [ -z \"$P\" ]; do "
+                                    + "for cand in $(pidof " + targetPkg + " 2>/dev/null); do "
+                                    + "if grep -q libil2cpp.so /proc/$cand/maps 2>/dev/null; then P=$cand; break; fi; "
+                                    + "done; [ -z \"$P\" ] && sleep 0.5; i=$((i+1)); done; "
+                                    + "[ -z \"$P\" ] && P=$(pidof -s " + targetPkg + " 2>/dev/null); "
                                     + "sleep 1; /data/local/tmp/ext_reader $P";
                         }
                     } else if (scriptPath.endsWith(".so")) {
@@ -936,9 +939,12 @@ public class OverlayService extends Service {
                             cmd = prep + copyToAppCache + "/data/local/tmp/so_injector " + targetPid + " \"$MOD_DST\"";
                         } else {
                             cmd = prep + "monkey -p " + targetPkg + " -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; "
-                                    + "while [ -z \"$(pidof " + targetPkg + ")\" ]; do sleep 0.5; done; "
-                                    + "P=$(pidof " + targetPkg + "); i=0; "
-                                    + "while [ $i -lt 30 ] && ! grep -q libil2cpp.so /proc/$P/maps 2>/dev/null; do sleep 0.5; i=$((i+1)); done; "
+                                    + "P=''; i=0; "
+                                    + "while [ $i -lt 40 ] && [ -z \"$P\" ]; do "
+                                    + "for cand in $(pidof " + targetPkg + " 2>/dev/null); do "
+                                    + "if grep -q libil2cpp.so /proc/$cand/maps 2>/dev/null; then P=$cand; break; fi; "
+                                    + "done; [ -z \"$P\" ] && sleep 0.5; i=$((i+1)); done; "
+                                    + "[ -z \"$P\" ] && P=$(pidof -s " + targetPkg + " 2>/dev/null); "
                                     + "sleep 2; " + copyToAppCache + "/data/local/tmp/so_injector $P \"$MOD_DST\"";
                         }
                     } else {
