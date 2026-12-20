@@ -169,11 +169,19 @@ public class OverlayService extends Service {
         wm.addView(espView, espParams);
     }
 
-    private void updateEspWindowBounds(boolean needFullScreen) {
+    private final android.os.Handler uiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    private void updateEspWindowBounds(final boolean needFullScreen) {
         if (espView == null || espParams == null || espFullScreen == needFullScreen) return;
         espFullScreen = needFullScreen;
-        espParams.height = needFullScreen ? WindowManager.LayoutParams.MATCH_PARENT : dp(34);
-        try { wm.updateViewLayout(espView, espParams); } catch (Exception ignored) {}
+        uiHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (espView == null || espParams == null) return;
+                espParams.height = needFullScreen ? WindowManager.LayoutParams.MATCH_PARENT : dp(34);
+                try { wm.updateViewLayout(espView, espParams); } catch (Exception ignored) {}
+            }
+        });
     }
 
     private void setupMenuLayer() {
