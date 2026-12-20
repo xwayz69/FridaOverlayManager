@@ -892,7 +892,7 @@ public class OverlayService extends Service {
                     Thread.sleep(200);
 
                     String cmd;
-                    if (scriptPath.toLowerCase().contains("_ext.so")) {
+                    if (scriptPath.toLowerCase().contains("ffmax_ext")) {
                         String modSrc = scriptPath;
                         if (scriptPath.startsWith("asset://")) {
                             String assetName = scriptPath.substring(8);
