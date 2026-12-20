@@ -659,6 +659,8 @@ public class OverlayService extends Service {
                 jsConfigMap.put("CAM_FOV", "70.0");
                 jsConfigMap.put("NO_COOLDOWN", "true");
                 jsConfigMap.put("FAST_LOOT", "true");
+            } else if (scriptPath.toLowerCase().contains("ffmax")) {
+                jsConfigMap.put("ANOGS_BYPASS", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
@@ -689,6 +691,24 @@ public class OverlayService extends Service {
                     empty.setTextSize(11);
                     jsMenuContainer.addView(empty);
                     return;
+                }
+
+                if (scriptPath.toLowerCase().contains("ffmax")) {
+                    Button resetGuestBtn = new Button(OverlayService.this);
+                    resetGuestBtn.setText("Reset Guest (1x)");
+                    resetGuestBtn.setTextColor(Color.WHITE);
+                    resetGuestBtn.setTextSize(11);
+                    resetGuestBtn.setBackground(roundedBg(0xFFDC2626, 0, 6));
+                    resetGuestBtn.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            sendCommandToJs("CMD:RESET_GUEST");
+                        }
+                    });
+                    LinearLayout.LayoutParams rgLp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
+                    rgLp.bottomMargin = dp(6);
+                    jsMenuContainer.addView(resetGuestBtn, rgLp);
                 }
 
                 for (final Map.Entry<String, String> entry : jsConfigMap.entrySet()) {
