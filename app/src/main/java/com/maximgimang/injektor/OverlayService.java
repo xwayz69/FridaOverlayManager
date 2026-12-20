@@ -59,6 +59,8 @@ public class OverlayService extends Service {
 
     private WindowManager wm;
     private EspCanvasView espView;
+    private WindowManager.LayoutParams espParams;
+    private boolean espFullScreen = false;
     private View menuRoot;
     private WindowManager.LayoutParams menuParams;
     private LinearLayout jsMenuContainer;
@@ -148,9 +150,9 @@ public class OverlayService extends Service {
         int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 : WindowManager.LayoutParams.TYPE_PHONE;
-        WindowManager.LayoutParams p = new WindowManager.LayoutParams(
+        espParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
+                dp(34),
                 type,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -158,10 +160,20 @@ public class OverlayService extends Service {
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT
         );
+        espParams.gravity = Gravity.TOP | Gravity.LEFT;
+        espParams.alpha = 0.78f;
+        espFullScreen = false;
         if (Build.VERSION.SDK_INT >= 28) {
-            p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            espParams.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
-        wm.addView(espView, p);
+        wm.addView(espView, espParams);
+    }
+
+    private void updateEspWindowBounds(boolean needFullScreen) {
+        if (espView == null || espParams == null || espFullScreen == needFullScreen) return;
+        espFullScreen = needFullScreen;
+        espParams.height = needFullScreen ? WindowManager.LayoutParams.MATCH_PARENT : dp(34);
+        try { wm.updateViewLayout(espView, espParams); } catch (Exception ignored) {}
     }
 
     private void setupMenuLayer() {
@@ -179,6 +191,7 @@ public class OverlayService extends Service {
         menuParams.gravity = Gravity.TOP | Gravity.LEFT;
         menuParams.x = dp(16);
         menuParams.y = dp(90);
+        menuParams.alpha = 0.78f;
 
         FrameLayout root = new FrameLayout(this);
         LinearLayout wrapper = new LinearLayout(this);
@@ -458,8 +471,10 @@ public class OverlayService extends Service {
             @Override
             public void onClick(View v) {
                 if (espView != null) {
-                    int w = espView.getWidth() > 0 ? espView.getWidth() : 1080;
-                    int h = espView.getHeight() > 0 ? espView.getHeight() : 1920;
+                    updateEspWindowBounds(true);
+                    android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                    int w = (espView.getWidth() > 0) ? espView.getWidth() : dm.widthPixels;
+                    int h = (espView.getHeight() > dp(60)) ? espView.getHeight() : dm.heightPixels;
                     List<EspCanvasView.EspEntity> demo = new ArrayList<>();
                     demo.add(new EspCanvasView.EspEntity(w * 0.5f, h * 0.45f, 110f, 170f, "TEST TARGET", Color.RED));
                     espView.setHudText("ESP Bridge OK | " + w + "x" + h);
@@ -1073,8 +1088,10 @@ public class OverlayService extends Service {
     private void applyEspJson(String jsonStr) {
         try {
             JSONArray arr = new JSONArray(jsonStr);
-            int vw = (espView != null && espView.getWidth() > 0) ? espView.getWidth() : 1080;
-            int vh = (espView != null && espView.getHeight() > 0) ? espView.getHeight() : 1920;
+            updateEspWindowBounds(arr.length() > 0);
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            int vw = (espView != null && espView.getWidth() > 0) ? espView.getWidth() : dm.widthPixels;
+            int vh = (espView != null && espView.getHeight() > dp(60)) ? espView.getHeight() : dm.heightPixels;
             List<EspCanvasView.EspEntity> list = new ArrayList<>();
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.getJSONObject(i);
