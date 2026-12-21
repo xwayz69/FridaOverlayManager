@@ -676,6 +676,14 @@ public class OverlayService extends Service {
                 jsConfigMap.put("SPEED_MULT", "1.8");
                 jsConfigMap.put("MULTIPLE_DMG", "true");
                 jsConfigMap.put("DAMAGE_MULT", "5.0");
+            } else if (scriptPath.toLowerCase().contains("gridpunk")) {
+                jsConfigMap.put("ESP_OVERLAY", "true");
+                jsConfigMap.put("ESP_PLAYER", "true");
+                jsConfigMap.put("ESP_SKIP_TEAM", "true");
+                jsConfigMap.put("ESP_MAX_DISTANCE", "120.0");
+                jsConfigMap.put("AIM_ASSIST", "true");
+                jsConfigMap.put("AIM_MAX_DIST", "40.0");
+                jsConfigMap.put("SKIP_ADS", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
