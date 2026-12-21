@@ -689,6 +689,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("MULTIPLE_DMG", "true");
                 jsConfigMap.put("DAMAGE_MULT", "2.0");
                 jsConfigMap.put("SKIP_ADS", "true");
+                jsConfigMap.put("ANTI_REPORT", "true");
             } else if (scriptPath.toLowerCase().contains("mechlegion")) {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("ESP_PLAYER", "true");
@@ -701,6 +702,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("MULTIPLE_DMG", "true");
                 jsConfigMap.put("DAMAGE_MULT", "2.0");
                 jsConfigMap.put("SKIP_ADS", "true");
+                jsConfigMap.put("ANTI_REPORT", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
