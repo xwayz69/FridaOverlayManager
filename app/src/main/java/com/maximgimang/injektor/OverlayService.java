@@ -670,6 +670,10 @@ public class OverlayService extends Service {
                 jsConfigMap.put("SKIP_CUTSCENE", "true");
                 jsConfigMap.put("SKIP_DIALOG", "true");
                 jsConfigMap.put("AUTO_QUEST", "false");
+                jsConfigMap.put("NO_CD", "true");
+                jsConfigMap.put("GOD_MODE", "true");
+                jsConfigMap.put("SPEED_HACK", "false");
+                jsConfigMap.put("SPEED_MULT", "1.8");
                 jsConfigMap.put("MULTIPLE_DMG", "true");
                 jsConfigMap.put("DAMAGE_MULT", "5.0");
             } else {
