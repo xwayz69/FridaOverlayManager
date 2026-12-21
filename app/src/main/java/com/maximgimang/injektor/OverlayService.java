@@ -668,6 +668,8 @@ public class OverlayService extends Service {
                 jsConfigMap.put("ESP_PLAYER", "false");
                 jsConfigMap.put("ESP_MAX_DISTANCE", "150.0");
                 jsConfigMap.put("SKIP_CUTSCENE", "true");
+                jsConfigMap.put("SKIP_DIALOG", "true");
+                jsConfigMap.put("AUTO_QUEST", "false");
                 jsConfigMap.put("MULTIPLE_DMG", "true");
                 jsConfigMap.put("DAMAGE_MULT", "5.0");
             } else {
