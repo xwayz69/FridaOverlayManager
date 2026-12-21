@@ -682,7 +682,8 @@ public class OverlayService extends Service {
                 jsConfigMap.put("ESP_SKIP_TEAM", "true");
                 jsConfigMap.put("ESP_MAX_DISTANCE", "120.0");
                 jsConfigMap.put("AIM_ASSIST", "true");
-                jsConfigMap.put("AIM_MAX_DIST", "40.0");
+                jsConfigMap.put("AIM_FOV", "0.30");
+                jsConfigMap.put("AIM_MAX_DIST", "45.0");
                 jsConfigMap.put("SKIP_ADS", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
