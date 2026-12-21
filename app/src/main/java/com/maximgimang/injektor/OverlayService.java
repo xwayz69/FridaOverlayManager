@@ -700,6 +700,8 @@ public class OverlayService extends Service {
                 jsConfigMap.put("AIM_FOV", "0.30");
                 jsConfigMap.put("FIRE_SPEED", "true");
                 jsConfigMap.put("FIRE_MULT", "2.0");
+                jsConfigMap.put("FAST_RELOAD", "true");
+                jsConfigMap.put("RELOAD_MULT", "3.0");
                 jsConfigMap.put("MULTIPLE_DMG", "true");
                 jsConfigMap.put("DAMAGE_MULT", "2.0");
                 jsConfigMap.put("SKIP_ADS", "true");
