@@ -661,6 +661,15 @@ public class OverlayService extends Service {
                 jsConfigMap.put("FAST_LOOT", "true");
             } else if (scriptPath.toLowerCase().contains("ffmax")) {
                 jsConfigMap.put("ANOGS_BYPASS", "true");
+            } else if (scriptPath.toLowerCase().contains("lonsea")) {
+                jsConfigMap.put("ESP_OVERLAY", "true");
+                jsConfigMap.put("ESP_MONSTER", "true");
+                jsConfigMap.put("ESP_CHEST", "true");
+                jsConfigMap.put("ESP_PLAYER", "false");
+                jsConfigMap.put("ESP_MAX_DISTANCE", "150.0");
+                jsConfigMap.put("SKIP_CUTSCENE", "true");
+                jsConfigMap.put("MULTIPLE_DMG", "true");
+                jsConfigMap.put("DAMAGE_MULT", "5.0");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
