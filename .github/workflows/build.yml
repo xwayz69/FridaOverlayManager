@@ -25,6 +25,15 @@ jobs:
       - name: Grant gradlew execute permission
         run: chmod +x ./gradlew
 
+      - name: Generate persistent signing keystore
+        run: |
+          openssl pkcs12 -export \
+            -in app/signing/cert.pem \
+            -inkey app/signing/key.pem \
+            -out app/maxim.p12 \
+            -name maximgimang \
+            -passout pass:maximgimang
+
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
 

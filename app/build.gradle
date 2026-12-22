@@ -1,19 +1,57 @@
 apply plugin: 'com.android.application'
 
+def getAutoVersionCode() {
+    def runNum = System.getenv("GITHUB_RUN_NUMBER")
+    if (runNum != null && runNum.isInteger()) {
+        return 100 + runNum.toInteger()
+    }
+    try {
+        def proc = "git rev-list --count HEAD".execute()
+        proc.waitFor()
+        if (proc.exitValue() == 0) {
+            return 100 + proc.text.trim().toInteger()
+        }
+    } catch (Exception ignored) {}
+    return 100
+}
+
+def autoCode = getAutoVersionCode()
+
 android {
     compileSdkVersion 33
+
+    signingConfigs {
+        maxim {
+            def ksFile = file("maxim.p12")
+            if (ksFile.exists()) {
+                storeFile ksFile
+                storeType "PKCS12"
+                storePassword "maximgimang"
+                keyAlias "maximgimang"
+                keyPassword "maximgimang"
+            }
+        }
+    }
 
     defaultConfig {
         applicationId "com.maximgimang.injektor"
         minSdkVersion 26
         targetSdkVersion 33
-        versionCode 1
-        versionName "1.0"
+        versionCode autoCode
+        versionName "1.0.${autoCode}"
     }
 
     buildTypes {
+        debug {
+            if (file("maxim.p12").exists()) {
+                signingConfig signingConfigs.maxim
+            }
+        }
         release {
             minifyEnabled false
+            if (file("maxim.p12").exists()) {
+                signingConfig signingConfigs.maxim
+            }
         }
     }
 
