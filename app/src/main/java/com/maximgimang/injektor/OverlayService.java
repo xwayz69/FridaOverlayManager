@@ -708,6 +708,15 @@ public class OverlayService extends Service {
                 jsConfigMap.put("SKIP_ADS", "true");
                 jsConfigMap.put("ANTI_REPORT", "true");
                 jsConfigMap.put("NO_SPEND_CASH", "true");
+            } else if (scriptPath.toLowerCase().contains("herostrike")) {
+                jsConfigMap.put("ESP_OVERLAY", "true");
+                jsConfigMap.put("ESP_PLAYER", "true");
+                jsConfigMap.put("ESP_SKIP_TEAM", "true");
+                jsConfigMap.put("ESP_MAX_DISTANCE", "120.0");
+                jsConfigMap.put("AIM_ASSIST", "true");
+                jsConfigMap.put("AIM_FOV", "0.30");
+                jsConfigMap.put("SKIP_ADS", "true");
+                jsConfigMap.put("ANTI_REPORT", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
