@@ -707,6 +707,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("DAMAGE_MULT", "2.0");
                 jsConfigMap.put("SKIP_ADS", "true");
                 jsConfigMap.put("ANTI_REPORT", "true");
+                jsConfigMap.put("NO_SPEND_CASH", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
