@@ -691,6 +691,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("SKIP_ADS", "true");
                 jsConfigMap.put("ANTI_REPORT", "true");
                 jsConfigMap.put("UNLI_ENERGY", "true");
+                jsConfigMap.put("UNLI_KEY_CASH", "true");
             } else if (scriptPath.toLowerCase().contains("mechlegion")) {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("ESP_PLAYER", "true");
