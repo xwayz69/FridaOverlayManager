@@ -724,6 +724,16 @@ public class OverlayService extends Service {
                 jsConfigMap.put("RELOAD_MULT", "3.0");
                 jsConfigMap.put("SKIP_ADS", "true");
                 jsConfigMap.put("ANTI_REPORT", "true");
+            } else if (scriptPath.toLowerCase().contains("cos") || scriptPath.toLowerCase().contains("survival")) {
+                jsConfigMap.put("ESP_OVERLAY", "true");
+                jsConfigMap.put("ESP_MAX_DISTANCE", "120.0");
+                jsConfigMap.put("FAST_GATHER", "true");
+                jsConfigMap.put("MULTIPLE_DMG", "true");
+                jsConfigMap.put("DAMAGE_MULT", "5.0");
+                jsConfigMap.put("INF_STAMINA", "true");
+                jsConfigMap.put("INF_DURABLE", "true");
+                jsConfigMap.put("GOD_MODE", "false");
+                jsConfigMap.put("SKIP_ADS", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
