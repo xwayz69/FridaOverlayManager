@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -47,6 +48,7 @@ constexpr uintptr_t OFF_CMD_STAT                 = 0x70;
 constexpr uintptr_t OFF_CMD_BATTLE               = 0x78;
 constexpr uintptr_t OFF_CMD_MOVEMENT             = 0x80;
 constexpr uintptr_t OFF_CMD_PEER_INFO            = 0xF8;
+constexpr uintptr_t OFF_MOV_DELTA                = 0x24;
 constexpr uintptr_t OFF_MOV_PREV_POS             = 0x3C;
 constexpr uintptr_t OFF_MOV_RUN_SPEED            = 0x58;
 constexpr uintptr_t OFF_MOV_SPRINT_SPEED         = 0x5C;
@@ -138,6 +140,8 @@ void parseCfgJsonLine(const std::string& json) {
     }
 }
 
+std::atomic<int> g_pendingTpCmd{0}; // 1=TP_FORWARD, 2=TP_TARGET
+
 void handleBridgeCommand(const std::string& line) {
     if (line.rfind("CFG_JSON:", 0) == 0) {
         parseCfgJsonLine(line.substr(9));
@@ -148,6 +152,10 @@ void handleBridgeCommand(const std::string& line) {
             std::lock_guard<std::mutex> lk(g_cfgMutex);
             g_cfg[kv.substr(0, eq)] = kv.substr(eq + 1);
         }
+    } else if (line == "CMD:TP_FORWARD") {
+        g_pendingTpCmd.store(1);
+    } else if (line == "CMD:TP_TARGET") {
+        g_pendingTpCmd.store(2);
     }
 }
 
@@ -518,6 +526,13 @@ int main(int argc, char** argv) {
         readMem(camMan + OFF_CAM_ROT, camRot);
         readMem(camMan + OFF_CAM_FOV, camFov);
 
+        float customFov = cfgFloat("CAM_FOV", 0.0f);
+        if (customFov >= 30.0f && customFov <= 120.0f && fabsf(camFov - customFov) > 0.2f) {
+            if (writeMem(camMan + OFF_CAM_FOV, customFov)) {
+                camFov = customFov;
+            }
+        }
+
         uintptr_t localMov = 0;
         Vec3 myPos{};
         if (readMem(localPlayer + OFF_CMD_MOVEMENT, localMov) && localMov) {
@@ -545,6 +560,10 @@ int main(int argc, char** argv) {
 
         float maxDist = cfgFloat("ESP_MAX_DISTANCE", 150.0f);
         float aspect = 2400.0f / 1080.0f;
+
+        bool hasNearestEnemy = false;
+        float nearestEnemyDist = 99999.0f;
+        Vec3 nearestEnemyPos{};
 
         std::string out = "ESP:[";
         bool first = true;
@@ -574,6 +593,12 @@ int main(int argc, char** argv) {
             float dist = sqrtf(dx * dx + dy * dy + dz * dz);
             if (dist > maxDist || dist < 0.2f) continue;
 
+            if (t.kind == KIND_ENEMY && dist < nearestEnemyDist) {
+                nearestEnemyDist = dist;
+                nearestEnemyPos = feet;
+                hasNearestEnemy = true;
+            }
+
             float fx = 0, fy = 0, hx = 0, hy = 0;
             Vec3 head{feet.x, feet.y + 1.85f, feet.z};
             if (!worldToScreen(feet, camPos, camRot, camFov, aspect, fx, fy)) continue;
@@ -597,6 +622,32 @@ int main(int argc, char** argv) {
         }
         out += "]";
         sendBridgeLine(out);
+
+        int tp = g_pendingTpCmd.exchange(0);
+        if (tp == 1 && localMov) {
+            // Forward along camera XZ direction
+            float qx = camRot.x, qy = camRot.y, qz = camRot.z, qw = camRot.w;
+            float fx = 2.0f * (qx * qz + qw * qy);
+            float fz = 1.0f - 2.0f * (qx * qx + qy * qy);
+            float flen = sqrtf(fx * fx + fz * fz);
+            if (flen > 0.01f) {
+                Vec3 delta{(fx / flen) * 4.0f, 0.0f, (fz / flen) * 4.0f};
+                writeMem(localMov + OFF_MOV_DELTA, delta);
+                sendBridgeLine("LOG:[ExtReader] TP Maju (+4m)");
+            }
+        } else if (tp == 2 && localMov && hasNearestEnemy) {
+            float dx = nearestEnemyPos.x - myPos.x;
+            float dz = nearestEnemyPos.z - myPos.z;
+            float len = sqrtf(dx * dx + dz * dz);
+            if (len > 1.5f) {
+                float step = (len - 1.5f > 8.0f) ? 8.0f : (len - 1.5f);
+                Vec3 delta{(dx / len) * step, 0.0f, (dz / len) * step};
+                writeMem(localMov + OFF_MOV_DELTA, delta);
+                char b[64];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] TP Target (%.1fm)", step);
+                sendBridgeLine(b);
+            }
+        }
     }
 
     return 0;
