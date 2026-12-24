@@ -295,7 +295,7 @@ void applySpeedMod(uintptr_t localPlayer) {
     }
 }
 
-int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool noDmgOn, bool critOn, bool atkSpdOn, float atkSpdMult, bool spdOn, float spdMult) {
+int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool noDmgOn, bool critOn, bool atkSpdOn, float atkSpdMult, bool spdOn, float spdMult, bool evadeOn, bool hpRegenOn) {
     if (!statDic) return 0;
     uintptr_t entries = 0;
     int32_t count = 0;
@@ -307,13 +307,35 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
         DictEntry e{};
         if (!readMem(entryAddr, e)) continue;
         if (e.hashCode < 0) continue;
-        if (e.key == 11 || e.key == 12 || e.key == 152) {
+        if (e.key == 11 || e.key == 12 || e.key == 152 || e.key == 108 ||
+            e.key == 161 || e.key == 163 || e.key == 165 || e.key == 180 ||
+            e.key == 211 || e.key == 212) {
             uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
             if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
                 g_baseStatValues[mapKey] = e.value;
             }
             float baseVal = g_baseStatValues[mapKey];
-            float targetVal = dmgOn ? (baseVal * mult) : baseVal;
+            float targetVal = dmgOn ? ((baseVal > 0.01f) ? (baseVal * mult) : mult) : baseVal;
+            if (fabsf(e.value - targetVal) > 0.01f) {
+                if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
+            }
+        } else if (e.key == 191 || e.key == 192 || e.key == 224) {
+            uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
+            if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
+                g_baseStatValues[mapKey] = e.value;
+            }
+            float baseVal = g_baseStatValues[mapKey];
+            float targetVal = evadeOn ? ((baseVal > 0.01f) ? (baseVal * 10.0f) : 10.0f) : baseVal;
+            if (fabsf(e.value - targetVal) > 0.01f) {
+                if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
+            }
+        } else if (e.key == 142) {
+            uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
+            if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
+                g_baseStatValues[mapKey] = e.value;
+            }
+            float baseVal = g_baseStatValues[mapKey];
+            float targetVal = hpRegenOn ? ((baseVal > 0.01f) ? (baseVal * 10.0f) : 10.0f) : baseVal;
             if (fabsf(e.value - targetVal) > 0.01f) {
                 if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
             }
@@ -389,7 +411,9 @@ void applyStatsMod(uintptr_t localPlayer) {
     bool critOn = cfgBool("ALWAYS_CRIT", false);
     bool atkSpdOn = cfgBool("ATK_SPEED", false);
     bool spdOn = cfgBool("SPEED_HACK", false);
-    float mult = cfgFloat("DAMAGE_MULT", 5.0f);
+    bool evadeOn = cfgBool("EVADE_BOOST", true);
+    bool hpRegenOn = cfgBool("HP_REGEN_BOOST", true);
+    float mult = cfgFloat("DAMAGE_MULT", 10.0f);
     if (mult < 1.0f) mult = 1.0f;
     if (mult > 100.0f) mult = 100.0f;
     float atkSpdMult = cfgFloat("ATK_SPEED_MULT", 2.5f);
@@ -418,8 +442,8 @@ void applyStatsMod(uintptr_t localPlayer) {
         g_baseStatValues.clear();
     }
 
-    int w1 = editStatDic(statDic, 1, dmgOn, mult, noDmgOn, critOn, atkSpdOn, atkSpdMult, spdOn, spdMult);
-    int w2 = editStatDic(baseDic, 2, dmgOn, mult, noDmgOn, critOn, atkSpdOn, atkSpdMult, spdOn, spdMult);
+    int w1 = editStatDic(statDic, 1, dmgOn, mult, noDmgOn, critOn, atkSpdOn, atkSpdMult, spdOn, spdMult, evadeOn, hpRegenOn);
+    int w2 = editStatDic(baseDic, 2, dmgOn, mult, noDmgOn, critOn, atkSpdOn, atkSpdMult, spdOn, spdMult, evadeOn, hpRegenOn);
     if (!g_loggedDmg && (w1 > 0 || w2 > 0)) {
         g_loggedDmg = true;
         char b[96];
@@ -580,16 +604,20 @@ int main(int argc, char** argv) {
 
         std::vector<EspTarget> targets;
         std::unordered_set<uintptr_t> seen;
-        uintptr_t enemyList = 0, neutralList = 0, ourList = 0;
+        uintptr_t enemyList = 0, neutralList = 0, ourList = 0, allList = 0;
         readMem(cmdMgr + OFF_CMGR_ENEMY_LIST, enemyList);
         collectContainer(enemyList, KIND_ENEMY, targets, seen);
-        if (cfgBool("ESP_NPC", false)) {
+        bool espPlayer = cfgBool("ESP_PLAYER", true);
+        bool espNpc = cfgBool("ESP_NPC", false);
+        if (espPlayer || espNpc) {
             readMem(cmdMgr + OFF_CMGR_NEUTRAL_LIST, neutralList);
             collectContainer(neutralList, KIND_NEUTRAL, targets, seen);
-        }
-        if (cfgBool("ESP_PLAYER", true)) {
             readMem(cmdMgr + OFF_CMGR_OUR_LIST, ourList);
             collectContainer(ourList, KIND_PLAYER, targets, seen);
+        }
+        if (espPlayer) {
+            readMem(cmdMgr + 0x20, allList);
+            collectContainer(allList, KIND_PLAYER, targets, seen);
         }
 
         if (targets.empty()) {
@@ -610,9 +638,35 @@ int main(int argc, char** argv) {
         for (const EspTarget& t : targets) {
             uintptr_t ent = t.ptr;
             if (ent == localPlayer) continue;
-            if (t.kind == KIND_PLAYER) {
+
+            int kind = t.kind;
+            if (kind != KIND_ENEMY) {
+                char klassName[32]{};
+                bool hasKlass = false;
+                uintptr_t klass = 0, namePtr = 0;
+                if (readMem(ent, klass) && klass && readMem(klass + 0x10, namePtr) && namePtr) {
+                    if (readMem(namePtr, klassName)) {
+                        klassName[31] = '\0';
+                        hasKlass = true;
+                    }
+                }
                 uintptr_t peerInfo = 0;
-                if (!readMem(ent + OFF_CMD_PEER_INFO, peerInfo) || !peerInfo) continue;
+                readMem(ent + OFF_CMD_PEER_INFO, peerInfo);
+
+                bool isPlayer = hasKlass ? (strcmp(klassName, "Player") == 0) : (peerInfo != 0);
+                bool isNpc = hasKlass ? (strcmp(klassName, "NonPlayer") == 0) : (peerInfo == 0);
+                bool isMob = hasKlass && (strcmp(klassName, "Monster") == 0);
+                if (isMob) {
+                    kind = KIND_ENEMY;
+                } else if (isPlayer) {
+                    if (!espPlayer) continue;
+                    kind = KIND_PLAYER;
+                } else if (isNpc) {
+                    if (!espNpc) continue;
+                    kind = KIND_NEUTRAL;
+                } else {
+                    continue;
+                }
             }
 
             uintptr_t battle = 0;
@@ -632,7 +686,7 @@ int main(int argc, char** argv) {
             float dist = sqrtf(dx * dx + dy * dy + dz * dz);
             if (dist > maxDist || dist < 0.2f) continue;
 
-            if (t.kind == KIND_ENEMY && dist < nearestEnemyDist) {
+            if (kind == KIND_ENEMY && dist < nearestEnemyDist) {
                 nearestEnemyDist = dist;
                 nearestEnemyPos = feet;
                 hasNearestEnemy = true;
@@ -650,8 +704,8 @@ int main(int argc, char** argv) {
             float cy = (fy + hy) * 0.5f;
 
             if (fx >= -0.1f && fx <= 1.1f && cy >= -0.1f && cy <= 1.1f) {
-                const char* col = (t.kind == KIND_PLAYER) ? "#38BDF8" : ((t.kind == KIND_NEUTRAL) ? "#FBBF24" : "#EF4444");
-                const char* tag = (t.kind == KIND_PLAYER) ? "Player" : ((t.kind == KIND_NEUTRAL) ? "NPC" : "Enemy");
+                const char* col = (kind == KIND_PLAYER) ? "#38BDF8" : ((kind == KIND_NEUTRAL) ? "#FBBF24" : "#EF4444");
+                const char* tag = (kind == KIND_PLAYER) ? "Player" : ((kind == KIND_NEUTRAL) ? "NPC" : "Enemy");
                 int n = snprintf(item, sizeof(item),
                     "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"color\":\"%s\",\"label\":\"%s %d [%dm]\"}",
                     first ? "" : ",", fx, cy, boxW, boxH, col, tag, hp, static_cast<int>(dist));

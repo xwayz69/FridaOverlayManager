@@ -806,7 +806,9 @@ public class OverlayService extends Service {
                 jsConfigMap.put("SPEED_HACK", "true");
                 jsConfigMap.put("SPEED_MULT", "1.5");
                 jsConfigMap.put("MULTIPLE_DMG", "true");
-                jsConfigMap.put("DAMAGE_MULT", "5.0");
+                jsConfigMap.put("DAMAGE_MULT", "10.0");
+                jsConfigMap.put("EVADE_BOOST", "true");
+                jsConfigMap.put("HP_REGEN_BOOST", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
