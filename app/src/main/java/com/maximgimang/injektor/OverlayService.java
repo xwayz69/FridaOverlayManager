@@ -1015,7 +1015,7 @@ public class OverlayService extends Service {
                                 + "chcon --reference=\"" + appCache + "\" \"$MOD_DST\" 2>/dev/null; "
                                 + "fi; ";
                         if (targetPid > 0) {
-                            cmd = prep + copyToAppCache + "/data/local/tmp/so_injector " + targetPid + " \"$MOD_DST\"";
+                            cmd = prep + copyToAppCache + "/data/local/tmp/so_injector " + targetPid + " \"$MOD_DST\"; rm -f \"$MOD_DST\" /data/local/tmp/active_mod.so 2>/dev/null";
                         } else {
                             cmd = prep + "monkey -p " + targetPkg + " -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; "
                                     + "P=''; i=0; "
@@ -1024,7 +1024,7 @@ public class OverlayService extends Service {
                                     + "if grep -q libil2cpp.so /proc/$cand/maps 2>/dev/null; then P=$cand; break; fi; "
                                     + "done; [ -z \"$P\" ] && sleep 0.5; i=$((i+1)); done; "
                                     + "[ -z \"$P\" ] && P=$(pidof -s " + targetPkg + " 2>/dev/null); "
-                                    + "sleep 2; " + copyToAppCache + "/data/local/tmp/so_injector $P \"$MOD_DST\"";
+                                    + "sleep 2; " + copyToAppCache + "/data/local/tmp/so_injector $P \"$MOD_DST\"; rm -f \"$MOD_DST\" /data/local/tmp/active_mod.so 2>/dev/null";
                         }
                     } else {
                         String jsSrc = scriptPath;

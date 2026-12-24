@@ -444,7 +444,8 @@ void* initThread(void*) {
         usleep(250000);
     }
     if (lib.base != 0) {
-        sleep(2);
+        sendBridgeLine("LOG:[Guardians] Waiting 15s for startup check...");
+        sleep(15);
         installGuardiansHooks(lib);
     } else {
         sendBridgeLine("LOG:[Guardians] libil2cpp.so not found");
