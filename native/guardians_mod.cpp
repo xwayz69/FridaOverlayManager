@@ -46,6 +46,7 @@ constexpr uintptr_t OFF_CMGR_NEUTRAL_LIST        = 0x38;
 constexpr uintptr_t OFF_CMD_STAT                 = 0x70;
 constexpr uintptr_t OFF_CMD_BATTLE               = 0x78;
 constexpr uintptr_t OFF_CMD_MOVEMENT             = 0x80;
+constexpr uintptr_t OFF_CMD_PEER_INFO            = 0xF8;
 constexpr uintptr_t OFF_MOV_PREV_POS             = 0x3C;
 constexpr uintptr_t OFF_MOV_RUN_SPEED            = 0x58;
 constexpr uintptr_t OFF_MOV_SPRINT_SPEED         = 0x5C;
@@ -528,8 +529,10 @@ int main(int argc, char** argv) {
         uintptr_t enemyList = 0, neutralList = 0, ourList = 0;
         readMem(cmdMgr + OFF_CMGR_ENEMY_LIST, enemyList);
         collectContainer(enemyList, KIND_ENEMY, targets, seen);
-        readMem(cmdMgr + OFF_CMGR_NEUTRAL_LIST, neutralList);
-        collectContainer(neutralList, KIND_NEUTRAL, targets, seen);
+        if (cfgBool("ESP_NPC", false)) {
+            readMem(cmdMgr + OFF_CMGR_NEUTRAL_LIST, neutralList);
+            collectContainer(neutralList, KIND_NEUTRAL, targets, seen);
+        }
         if (cfgBool("ESP_PLAYER", true)) {
             readMem(cmdMgr + OFF_CMGR_OUR_LIST, ourList);
             collectContainer(ourList, KIND_PLAYER, targets, seen);
@@ -549,6 +552,10 @@ int main(int argc, char** argv) {
         for (const EspTarget& t : targets) {
             uintptr_t ent = t.ptr;
             if (ent == localPlayer) continue;
+            if (t.kind == KIND_PLAYER) {
+                uintptr_t peerInfo = 0;
+                if (!readMem(ent + OFF_CMD_PEER_INFO, peerInfo) || !peerInfo) continue;
+            }
 
             uintptr_t battle = 0;
             int32_t hp = 0;
@@ -579,8 +586,8 @@ int main(int argc, char** argv) {
             float cy = (fy + hy) * 0.5f;
 
             if (fx >= -0.1f && fx <= 1.1f && cy >= -0.1f && cy <= 1.1f) {
-                const char* col = (t.kind == KIND_PLAYER) ? "#38BDF8" : ((t.kind == KIND_NEUTRAL) ? "#F97316" : "#EF4444");
-                const char* tag = (t.kind == KIND_PLAYER) ? "Player" : ((t.kind == KIND_NEUTRAL) ? "Mob" : "Enemy");
+                const char* col = (t.kind == KIND_PLAYER) ? "#38BDF8" : ((t.kind == KIND_NEUTRAL) ? "#FBBF24" : "#EF4444");
+                const char* tag = (t.kind == KIND_PLAYER) ? "Player" : ((t.kind == KIND_NEUTRAL) ? "NPC" : "Enemy");
                 int n = snprintf(item, sizeof(item),
                     "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"color\":\"%s\",\"label\":\"%s %d [%dm]\"}",
                     first ? "" : ",", fx, cy, boxW, boxH, col, tag, hp, static_cast<int>(dist));
