@@ -155,17 +155,21 @@ void parseCfgJsonLine(const std::string& json) {
 }
 
 std::atomic<int> g_pendingTpCmd{0}; // 1=TP_FORWARD, 2=TP_TARGET
+void sendBridgeLine(const std::string& line);
 
 void handleBridgeCommand(const std::string& line) {
     if (line.rfind("CFG_JSON:", 0) == 0) {
         parseCfgJsonLine(line.substr(9));
-    } else if (line.rfind("CFG:", 0) == 0) {
-        std::string kv = line.substr(4);
+    } else if (line.rfind("CFG:", 0) == 0 || line.rfind("CMD:SET:", 0) == 0) {
+        std::string kv = (line.rfind("CMD:SET:", 0) == 0) ? line.substr(8) : line.substr(4);
         size_t eq = kv.find('=');
         if (eq != std::string::npos) {
-            std::lock_guard<std::mutex> lk(g_cfgMutex);
-            bool firstCfg = g_cfg.empty();
-            g_cfg[kv.substr(0, eq)] = kv.substr(eq + 1);
+            bool firstCfg = false;
+            {
+                std::lock_guard<std::mutex> lk(g_cfgMutex);
+                firstCfg = g_cfg.empty();
+                g_cfg[kv.substr(0, eq)] = kv.substr(eq + 1);
+            }
             if (firstCfg) {
                 sendBridgeLine("LOG:[ExtReader] Config synced from UI!");
             }
