@@ -282,7 +282,7 @@ void applySpeedMod(uintptr_t localPlayer) {
     }
 }
 
-int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool noDmgOn) {
+int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool noDmgOn, bool critOn, bool atkSpdOn, float atkSpdMult) {
     if (!statDic) return 0;
     uintptr_t entries = 0;
     int32_t count = 0;
@@ -317,6 +317,29 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
             if (fabsf(e.value - targetVal) > 0.01f) {
                 if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
             }
+        } else if (e.key == 107) {
+            uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
+            if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
+                g_baseStatValues[mapKey] = e.value;
+            }
+            float baseVal = g_baseStatValues[mapKey];
+            float targetVal = critOn ? 10000.0f : baseVal;
+            if (fabsf(e.value - targetVal) > 0.01f) {
+                if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
+            }
+        } else if (e.key == 131) {
+            uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
+            if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
+                g_baseStatValues[mapKey] = e.value;
+            }
+            float baseVal = g_baseStatValues[mapKey];
+            float targetVal = baseVal;
+            if (atkSpdOn) {
+                targetVal = (baseVal > 0.5f) ? (baseVal * atkSpdMult) : (baseVal + (atkSpdMult - 1.0f));
+            }
+            if (fabsf(e.value - targetVal) > 0.01f) {
+                if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
+            }
         }
     }
     return wrote;
@@ -325,9 +348,22 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
 void applyStatsMod(uintptr_t localPlayer) {
     bool dmgOn = cfgBool("MULTIPLE_DMG", false);
     bool noDmgOn = cfgBool("NO_DAMAGE", false);
+    bool critOn = cfgBool("ALWAYS_CRIT", false);
+    bool atkSpdOn = cfgBool("ATK_SPEED", false);
     float mult = cfgFloat("DAMAGE_MULT", 5.0f);
     if (mult < 1.0f) mult = 1.0f;
     if (mult > 100.0f) mult = 100.0f;
+    float atkSpdMult = cfgFloat("ATK_SPEED_MULT", 1.5f);
+    if (atkSpdMult < 1.0f) atkSpdMult = 1.0f;
+    if (atkSpdMult > 3.0f) atkSpdMult = 3.0f;
+
+    float motionSpd = 0.0f;
+    if (readMem(localPlayer + 0x150, motionSpd) && motionSpd > 0.2f && motionSpd < 10.0f) {
+        float targetMotion = atkSpdOn ? atkSpdMult : 1.0f;
+        if (fabsf(motionSpd - targetMotion) > 0.02f) {
+            writeMem(localPlayer + 0x150, targetMotion);
+        }
+    }
 
     uintptr_t stat = 0, finalStat = 0, statDic = 0, baseDic = 0;
     if (!readMem(localPlayer + OFF_CMD_STAT, stat) || !stat) return;
@@ -340,8 +376,8 @@ void applyStatsMod(uintptr_t localPlayer) {
         g_baseStatValues.clear();
     }
 
-    int w1 = editStatDic(statDic, 1, dmgOn, mult, noDmgOn);
-    int w2 = editStatDic(baseDic, 2, dmgOn, mult, noDmgOn);
+    int w1 = editStatDic(statDic, 1, dmgOn, mult, noDmgOn, critOn, atkSpdOn, atkSpdMult);
+    int w2 = editStatDic(baseDic, 2, dmgOn, mult, noDmgOn, critOn, atkSpdOn, atkSpdMult);
     if (!g_loggedDmg && (w1 > 0 || w2 > 0)) {
         g_loggedDmg = true;
         char b[96];
