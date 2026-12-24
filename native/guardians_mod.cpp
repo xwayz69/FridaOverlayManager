@@ -47,6 +47,9 @@ constexpr uintptr_t OFF_CMD_STAT                 = 0x70;
 constexpr uintptr_t OFF_CMD_BATTLE               = 0x78;
 constexpr uintptr_t OFF_CMD_MOVEMENT             = 0x80;
 constexpr uintptr_t OFF_MOV_PREV_POS             = 0x3C;
+constexpr uintptr_t OFF_MOV_RUN_SPEED            = 0x58;
+constexpr uintptr_t OFF_MOV_SPRINT_SPEED         = 0x5C;
+constexpr uintptr_t OFF_MOV_SPEED                = 0x60;
 constexpr uintptr_t OFF_BATTLE_HP                = 0x20;
 constexpr uintptr_t OFF_BATTLE_SKILLS            = 0x48;
 constexpr uintptr_t OFF_BATTLE_USING_SKILLS      = 0x58;
@@ -230,6 +233,54 @@ struct DictEntry {
 uintptr_t g_lastStatCalc = 0;
 std::unordered_map<uint64_t, float> g_baseStatValues;
 bool g_loggedDmg = false;
+
+uintptr_t g_lastMov = 0;
+float g_baseRunSpeed = 0.0f;
+float g_baseSprintSpeed = 0.0f;
+float g_baseSpeed = 0.0f;
+bool g_loggedSpeed = false;
+
+void applySpeedMod(uintptr_t localPlayer) {
+    bool on = cfgBool("SPEED_HACK", false);
+    float mult = cfgFloat("SPEED_MULT", 1.5f);
+    if (mult < 1.0f) mult = 1.0f;
+    if (mult > 2.5f) mult = 2.5f;
+
+    uintptr_t mov = 0;
+    if (!readMem(localPlayer + OFF_CMD_MOVEMENT, mov) || !mov) return;
+
+    float curRun = 0.0f, curSprint = 0.0f, curSpd = 0.0f;
+    readMem(mov + OFF_MOV_RUN_SPEED, curRun);
+    readMem(mov + OFF_MOV_SPRINT_SPEED, curSprint);
+    readMem(mov + OFF_MOV_SPEED, curSpd);
+
+    if (mov != g_lastMov) {
+        g_lastMov = mov;
+        g_baseRunSpeed = curRun;
+        g_baseSprintSpeed = curSprint;
+        g_baseSpeed = curSpd;
+    }
+
+    int wrote = 0;
+    if (g_baseRunSpeed > 0.1f && g_baseRunSpeed < 50.0f) {
+        float target = on ? (g_baseRunSpeed * mult) : g_baseRunSpeed;
+        if (fabsf(curRun - target) > 0.02f && writeMem(mov + OFF_MOV_RUN_SPEED, target)) wrote++;
+    }
+    if (g_baseSprintSpeed > 0.1f && g_baseSprintSpeed < 50.0f) {
+        float target = on ? (g_baseSprintSpeed * mult) : g_baseSprintSpeed;
+        if (fabsf(curSprint - target) > 0.02f && writeMem(mov + OFF_MOV_SPRINT_SPEED, target)) wrote++;
+    }
+    if (g_baseSpeed > 0.1f && g_baseSpeed < 50.0f) {
+        float target = on ? (g_baseSpeed * mult) : g_baseSpeed;
+        if (fabsf(curSpd - target) > 0.02f && writeMem(mov + OFF_MOV_SPEED, target)) wrote++;
+    }
+    if (!g_loggedSpeed && wrote > 0) {
+        g_loggedSpeed = true;
+        char b[96];
+        snprintf(b, sizeof(b), "LOG:[ExtReader] Speed x%.2f applied (run=%.2f)", mult, g_baseRunSpeed * mult);
+        sendBridgeLine(b);
+    }
+}
 
 int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool noDmgOn) {
     if (!statDic) return 0;
@@ -416,6 +467,7 @@ int main(int argc, char** argv) {
 
         applyStatsMod(localPlayer);
         applyNoCooldown(localPlayer);
+        applySpeedMod(localPlayer);
 
         if (!cfgBool("ESP_OVERLAY", true)) {
             sendBridgeLine("ESP:[]");
