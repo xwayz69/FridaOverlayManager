@@ -56,9 +56,11 @@ constexpr uintptr_t OFF_MOV_SPEED                = 0x60;
 constexpr uintptr_t OFF_BATTLE_HP                = 0x20;
 constexpr uintptr_t OFF_BATTLE_SKILLS            = 0x48;
 constexpr uintptr_t OFF_BATTLE_USING_SKILLS      = 0x58;
+constexpr uintptr_t OFF_SKILL_REMAIN_CAST        = 0x28;
 constexpr uintptr_t OFF_SKILL_REMAIN_COOL        = 0x2C;
 constexpr uintptr_t OFF_SKILL_REMAIN_INPUT_COOL  = 0x30;
 constexpr uintptr_t OFF_SKILL_REMAIN_ACTIVE_COOL = 0x34;
+constexpr uintptr_t OFF_SKILL_COOL_TIME          = 0x5C;
 constexpr uintptr_t OFF_STAT_FINAL               = 0x40;
 constexpr uintptr_t OFF_STAT_BASE_DIC            = 0x48;
 constexpr uintptr_t OFF_STATCALC_DIC             = 0x10;
@@ -243,6 +245,7 @@ uintptr_t g_lastStatCalc = 0;
 std::unordered_map<uint64_t, float> g_baseStatValues;
 bool g_loggedDmg = false;
 bool g_loggedAtkSpd = false;
+bool g_loggedMoveSpdStat = false;
 
 uintptr_t g_lastMov = 0;
 float g_baseRunSpeed = 0.0f;
@@ -292,7 +295,7 @@ void applySpeedMod(uintptr_t localPlayer) {
     }
 }
 
-int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool noDmgOn, bool critOn, bool atkSpdOn, float atkSpdMult) {
+int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool noDmgOn, bool critOn, bool atkSpdOn, float atkSpdMult, bool spdOn, float spdMult) {
     if (!statDic) return 0;
     uintptr_t entries = 0;
     int32_t count = 0;
@@ -356,6 +359,25 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
             if (fabsf(e.value - targetVal) > 0.01f) {
                 if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
             }
+        } else if (e.key == 135) {
+            uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
+            if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
+                g_baseStatValues[mapKey] = e.value;
+            }
+            float baseVal = g_baseStatValues[mapKey];
+            float targetVal = baseVal;
+            if (spdOn) {
+                targetVal = (baseVal >= 10.0f) ? (baseVal * spdMult) : (baseVal + (spdMult - 1.0f));
+            }
+            if (!g_loggedMoveSpdStat) {
+                g_loggedMoveSpdStat = true;
+                char b[96];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] MoveSpd(135) base=%.3f -> %.3f", baseVal, targetVal);
+                sendBridgeLine(b);
+            }
+            if (fabsf(e.value - targetVal) > 0.01f) {
+                if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
+            }
         }
     }
     return wrote;
@@ -366,12 +388,16 @@ void applyStatsMod(uintptr_t localPlayer) {
     bool noDmgOn = cfgBool("NO_DAMAGE", false);
     bool critOn = cfgBool("ALWAYS_CRIT", false);
     bool atkSpdOn = cfgBool("ATK_SPEED", false);
+    bool spdOn = cfgBool("SPEED_HACK", false);
     float mult = cfgFloat("DAMAGE_MULT", 5.0f);
     if (mult < 1.0f) mult = 1.0f;
     if (mult > 100.0f) mult = 100.0f;
     float atkSpdMult = cfgFloat("ATK_SPEED_MULT", 2.5f);
     if (atkSpdMult < 1.0f) atkSpdMult = 1.0f;
     if (atkSpdMult > 5.0f) atkSpdMult = 5.0f;
+    float spdMult = cfgFloat("SPEED_MULT", 1.5f);
+    if (spdMult < 1.0f) spdMult = 1.0f;
+    if (spdMult > 2.5f) spdMult = 2.5f;
 
     float motionSpd = 0.0f;
     if (readMem(localPlayer + 0x150, motionSpd) && motionSpd > 0.2f && motionSpd < 10.0f) {
@@ -392,8 +418,8 @@ void applyStatsMod(uintptr_t localPlayer) {
         g_baseStatValues.clear();
     }
 
-    int w1 = editStatDic(statDic, 1, dmgOn, mult, noDmgOn, critOn, atkSpdOn, atkSpdMult);
-    int w2 = editStatDic(baseDic, 2, dmgOn, mult, noDmgOn, critOn, atkSpdOn, atkSpdMult);
+    int w1 = editStatDic(statDic, 1, dmgOn, mult, noDmgOn, critOn, atkSpdOn, atkSpdMult, spdOn, spdMult);
+    int w2 = editStatDic(baseDic, 2, dmgOn, mult, noDmgOn, critOn, atkSpdOn, atkSpdMult, spdOn, spdMult);
     if (!g_loggedDmg && (w1 > 0 || w2 > 0)) {
         g_loggedDmg = true;
         char b[96];
@@ -413,6 +439,9 @@ void clearSkillListCd(uintptr_t listPtr) {
         uintptr_t skill = 0;
         if (!readMem(items + 0x20 + static_cast<uintptr_t>(i) * 8, skill) || !skill) continue;
         float rem = 0.0f;
+        if (readMem(skill + OFF_SKILL_REMAIN_CAST, rem) && rem > 0.01f) {
+            writeMem(skill + OFF_SKILL_REMAIN_CAST, zero);
+        }
         if (readMem(skill + OFF_SKILL_REMAIN_COOL, rem) && rem > 0.01f) {
             writeMem(skill + OFF_SKILL_REMAIN_COOL, zero);
         }
@@ -421,6 +450,9 @@ void clearSkillListCd(uintptr_t listPtr) {
         }
         if (readMem(skill + OFF_SKILL_REMAIN_ACTIVE_COOL, rem) && rem > 0.01f) {
             writeMem(skill + OFF_SKILL_REMAIN_ACTIVE_COOL, zero);
+        }
+        if (readMem(skill + OFF_SKILL_COOL_TIME, rem) && rem > 0.01f) {
+            writeMem(skill + OFF_SKILL_COOL_TIME, zero);
         }
     }
 }
