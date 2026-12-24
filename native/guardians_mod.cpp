@@ -272,6 +272,8 @@ bool g_loggedEvadeStat = false;
 bool g_loggedHpRegenStat = false;
 bool g_loggedBattleInv = false;
 bool g_loggedBattleEvade = false;
+bool g_loggedGuardian = false;
+uint64_t g_lastGuardianEnd = 0;
 
 uintptr_t g_lastMov = 0;
 float g_baseRunSpeed = 0.0f;
@@ -477,6 +479,7 @@ void applyStatsMod(uintptr_t localPlayer) {
     bool spdOn = cfgBool("SPEED_HACK", false);
     bool evadeOn = cfgBool("EVADE_BOOST", true);
     bool hpRegenOn = cfgBool("HP_REGEN_BOOST", true);
+    bool unliGuardianOn = cfgBool("UNLI_GUARDIAN", true);
     float mult = cfgFloat("DAMAGE_MULT", 10.0f);
     if (mult < 1.0f) mult = 1.0f;
     if (mult > 100.0f) mult = 100.0f;
@@ -527,6 +530,38 @@ void applyStatsMod(uintptr_t localPlayer) {
                 readMem(battle + 0x3C, rb);
                 char b[96];
                 snprintf(b, sizeof(b), "LOG:[ExtReader] Battle EvadePt=%.1f", rb);
+                sendBridgeLine(b);
+            }
+        }
+        if (unliGuardianOn) {
+            uintptr_t statPtr = 0;
+            float rpMax = 1000.0f;
+            if (readMem(localPlayer + OFF_CMD_STAT, statPtr) && statPtr) {
+                float m = 0.0f;
+                if (readMem(statPtr + 0x58, m) && m > 1.0f && m < 100000.0f) rpMax = m;
+            }
+            float rpCur = 0.0f;
+            if (readMem(battle + 0x98, rpCur) && rpCur < rpMax - 0.5f) {
+                writeMem(battle + 0x98, rpMax);
+            }
+            uint8_t tfState = 0;
+            uint64_t endTicks = 0;
+            if (readMem(localPlayer + 0xF4, tfState) && tfState == 1 && readMem(localPlayer + 0x280, endTicks) && endTicks != 0) {
+                if (endTicks != g_lastGuardianEnd) {
+                    uint64_t kindMask = endTicks & 0xC000000000000000ULL;
+                    uint64_t ticks = (endTicks & 0x3FFFFFFFFFFFFFFFULL) + 36000000000ULL; // +1 hour
+                    uint64_t newEnd = kindMask | (ticks & 0x3FFFFFFFFFFFFFFFULL);
+                    if (writeMem(localPlayer + 0x280, newEnd)) {
+                        g_lastGuardianEnd = newEnd;
+                    }
+                }
+            }
+            if (!g_loggedGuardian) {
+                g_loggedGuardian = true;
+                float rb = 0.0f;
+                readMem(battle + 0x98, rb);
+                char b[96];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] UnliGuardian rp=%.1f/%.1f", rb, rpMax);
                 sendBridgeLine(b);
             }
         }
