@@ -83,6 +83,18 @@ bool writeMem(uintptr_t addr, const T& val) {
     return pwrite64(g_memFd, &val, sizeof(T), static_cast<off64_t>(addr)) == sizeof(T);
 }
 
+bool readEntityClassName(uintptr_t obj, char* out, size_t outSize) {
+    if (!obj || !out || outSize == 0) return false;
+    uintptr_t klass = 0, namePtr = 0;
+    if (!readMem(obj, klass) || !klass) return false;
+    if (!readMem(klass + 0x10, namePtr) || !namePtr) return false;
+    char buf[32]{};
+    if (!readMem(namePtr, buf)) return false;
+    buf[31] = '\0';
+    snprintf(out, outSize, "%s", buf);
+    return true;
+}
+
 uintptr_t findLibIl2cppBase(int pid) {
     char path[64];
     snprintf(path, sizeof(path), "/proc/%d/maps", pid);
@@ -289,8 +301,10 @@ void applySpeedMod(uintptr_t localPlayer) {
     }
     if (!g_loggedSpeed && wrote > 0) {
         g_loggedSpeed = true;
-        char b[96];
-        snprintf(b, sizeof(b), "LOG:[ExtReader] Speed x%.2f applied (run=%.2f)", mult, g_baseRunSpeed * mult);
+        float rb = 0.0f;
+        readMem(mov + OFF_MOV_RUN_SPEED, rb);
+        char b[112];
+        snprintf(b, sizeof(b), "LOG:[ExtReader] Speed x%.2f applied (run=%.2f readback=%.2f)", mult, g_baseRunSpeed * mult, rb);
         sendBridgeLine(b);
     }
 }
@@ -372,14 +386,16 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
             if (atkSpdOn) {
                 targetVal = (baseVal >= 10.0f) ? (baseVal * atkSpdMult) : (baseVal + (atkSpdMult - 1.0f));
             }
-            if (!g_loggedAtkSpd) {
-                g_loggedAtkSpd = true;
-                char b[96];
-                snprintf(b, sizeof(b), "LOG:[ExtReader] AtkSpd(131) base=%.3f -> %.3f", baseVal, targetVal);
-                sendBridgeLine(b);
-            }
             if (fabsf(e.value - targetVal) > 0.01f) {
                 if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
+            }
+            if (atkSpdOn && !g_loggedAtkSpd) {
+                g_loggedAtkSpd = true;
+                float rb = 0.0f;
+                readMem(entryAddr + 0x0C, rb);
+                char b[112];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] AtkSpd(131) %.3f->%.3f (rb=%.3f)", baseVal, targetVal, rb);
+                sendBridgeLine(b);
             }
         } else if (e.key == 135) {
             uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
@@ -391,14 +407,16 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
             if (spdOn) {
                 targetVal = (baseVal >= 10.0f) ? (baseVal * spdMult) : (baseVal + (spdMult - 1.0f));
             }
-            if (!g_loggedMoveSpdStat) {
-                g_loggedMoveSpdStat = true;
-                char b[96];
-                snprintf(b, sizeof(b), "LOG:[ExtReader] MoveSpd(135) base=%.3f -> %.3f", baseVal, targetVal);
-                sendBridgeLine(b);
-            }
             if (fabsf(e.value - targetVal) > 0.01f) {
                 if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
+            }
+            if (spdOn && !g_loggedMoveSpdStat) {
+                g_loggedMoveSpdStat = true;
+                float rb = 0.0f;
+                readMem(entryAddr + 0x0C, rb);
+                char b[112];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] MoveSpd(135) %.3f->%.3f (rb=%.3f)", baseVal, targetVal, rb);
+                sendBridgeLine(b);
             }
         }
     }
@@ -590,9 +608,41 @@ int main(int argc, char** argv) {
         readMem(camMan + OFF_CAM_FOV, camFov);
 
         float customFov = cfgFloat("CAM_FOV", 0.0f);
-        if (customFov >= 30.0f && customFov <= 120.0f && fabsf(camFov - customFov) > 0.2f) {
-            if (writeMem(camMan + OFF_CAM_FOV, customFov)) {
-                camFov = customFov;
+        if (customFov >= 30.0f && customFov <= 120.0f) {
+            if (fabsf(camFov - customFov) > 0.2f) {
+                if (writeMem(camMan + OFF_CAM_FOV, customFov)) {
+                    camFov = customFov;
+                }
+            }
+            static bool s_loggedFov = false;
+            int fovPatched = 0;
+            uintptr_t arrPtrs[2] = {0, 0};
+            readMem(camMan + 0x30, arrPtrs[0]);
+            readMem(camMan + 0x38, arrPtrs[1]);
+            for (uintptr_t arr : arrPtrs) {
+                if (!arr) continue;
+                int32_t len = 0;
+                if (!readMem(arr + 0x18, len) || len <= 0 || len > 32) continue;
+                for (int32_t i = 0; i < len; i++) {
+                    uintptr_t setting = 0;
+                    if (!readMem(arr + 0x20 + static_cast<uintptr_t>(i) * 8, setting) || !setting) continue;
+                    char cname[32]{};
+                    if (readEntityClassName(setting, cname, sizeof(cname)) && strcmp(cname, "MKCameraSettingFov") == 0) {
+                        float curDef = 0.0f;
+                        if (readMem(setting + 0x28, curDef) && fabsf(curDef - customFov) > 0.2f) {
+                            writeMem(setting + 0x20, customFov);
+                            writeMem(setting + 0x24, customFov);
+                            writeMem(setting + 0x28, customFov);
+                            fovPatched++;
+                        }
+                    }
+                }
+            }
+            if (!s_loggedFov && fovPatched > 0) {
+                s_loggedFov = true;
+                char b[96];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] CamFOV=%.1f applied (settings=%d)", customFov, fovPatched);
+                sendBridgeLine(b);
             }
         }
 
@@ -642,14 +692,7 @@ int main(int argc, char** argv) {
             int kind = t.kind;
             if (kind != KIND_ENEMY) {
                 char klassName[32]{};
-                bool hasKlass = false;
-                uintptr_t klass = 0, namePtr = 0;
-                if (readMem(ent, klass) && klass && readMem(klass + 0x10, namePtr) && namePtr) {
-                    if (readMem(namePtr, klassName)) {
-                        klassName[31] = '\0';
-                        hasKlass = true;
-                    }
-                }
+                bool hasKlass = readEntityClassName(ent, klassName, sizeof(klassName));
                 uintptr_t peerInfo = 0;
                 readMem(ent + OFF_CMD_PEER_INFO, peerInfo);
 
