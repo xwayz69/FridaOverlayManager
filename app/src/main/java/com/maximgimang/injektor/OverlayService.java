@@ -1358,7 +1358,22 @@ public class OverlayService extends Service {
 
             // Raw persistent line protocol: ESP:[...]\n, HUD:text\n, FOV:0.16\n, LOG:text\n, LOOTS:...\n
             if (reqLine.startsWith("ESP:") || reqLine.startsWith("HUD:") || reqLine.startsWith("FOV:") || reqLine.startsWith("LOG:") || reqLine.startsWith("LOOTS:")) {
-                directClientOut = client.getOutputStream();
+                OutputStream out = client.getOutputStream();
+                directClientOut = out;
+                try {
+                    StringBuilder sb = new StringBuilder();
+                    synchronized (jsConfigMap) {
+                        for (Map.Entry<String, String> e : jsConfigMap.entrySet()) {
+                            sb.append("CMD:SET:").append(e.getKey()).append("=").append(e.getValue()).append("\n");
+                        }
+                    }
+                    if (sb.length() > 0) {
+                        synchronized (out) {
+                            out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+                            out.flush();
+                        }
+                    }
+                } catch (Exception ignored) {}
                 String line = reqLine;
                 do {
                     dispatchBridgeLine(line);

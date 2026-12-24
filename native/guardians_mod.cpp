@@ -164,7 +164,11 @@ void handleBridgeCommand(const std::string& line) {
         size_t eq = kv.find('=');
         if (eq != std::string::npos) {
             std::lock_guard<std::mutex> lk(g_cfgMutex);
+            bool firstCfg = g_cfg.empty();
             g_cfg[kv.substr(0, eq)] = kv.substr(eq + 1);
+            if (firstCfg) {
+                sendBridgeLine("LOG:[ExtReader] Config synced from UI!");
+            }
         }
     } else if (line == "CMD:TP_FORWARD") {
         g_pendingTpCmd.store(1);
