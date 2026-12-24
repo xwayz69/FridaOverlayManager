@@ -242,6 +242,7 @@ struct DictEntry {
 uintptr_t g_lastStatCalc = 0;
 std::unordered_map<uint64_t, float> g_baseStatValues;
 bool g_loggedDmg = false;
+bool g_loggedAtkSpd = false;
 
 uintptr_t g_lastMov = 0;
 float g_baseRunSpeed = 0.0f;
@@ -344,7 +345,13 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
             float baseVal = g_baseStatValues[mapKey];
             float targetVal = baseVal;
             if (atkSpdOn) {
-                targetVal = (baseVal > 0.5f) ? (baseVal * atkSpdMult) : (baseVal + (atkSpdMult - 1.0f));
+                targetVal = (baseVal >= 10.0f) ? (baseVal * atkSpdMult) : (baseVal + (atkSpdMult - 1.0f));
+            }
+            if (!g_loggedAtkSpd) {
+                g_loggedAtkSpd = true;
+                char b[96];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] AtkSpd(131) base=%.3f -> %.3f", baseVal, targetVal);
+                sendBridgeLine(b);
             }
             if (fabsf(e.value - targetVal) > 0.01f) {
                 if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
@@ -362,9 +369,9 @@ void applyStatsMod(uintptr_t localPlayer) {
     float mult = cfgFloat("DAMAGE_MULT", 5.0f);
     if (mult < 1.0f) mult = 1.0f;
     if (mult > 100.0f) mult = 100.0f;
-    float atkSpdMult = cfgFloat("ATK_SPEED_MULT", 1.5f);
+    float atkSpdMult = cfgFloat("ATK_SPEED_MULT", 2.5f);
     if (atkSpdMult < 1.0f) atkSpdMult = 1.0f;
-    if (atkSpdMult > 3.0f) atkSpdMult = 3.0f;
+    if (atkSpdMult > 5.0f) atkSpdMult = 5.0f;
 
     float motionSpd = 0.0f;
     if (readMem(localPlayer + 0x150, motionSpd) && motionSpd > 0.2f && motionSpd < 10.0f) {
