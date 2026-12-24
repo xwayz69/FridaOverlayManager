@@ -260,6 +260,16 @@ struct DictEntry {
     int32_t key;
     float value;
 };
+static_assert(sizeof(DictEntry) == 16, "DictEntry size");
+
+struct DictPtrEntry {
+    int32_t hashCode;
+    int32_t next;
+    int32_t key;
+    int32_t pad;
+    uintptr_t value;
+};
+static_assert(sizeof(DictPtrEntry) == 24, "DictPtrEntry size");
 
 uintptr_t g_lastStatCalc = 0;
 std::unordered_map<uint64_t, float> g_baseStatValues;
@@ -411,6 +421,26 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
                 char b[112];
                 snprintf(b, sizeof(b), "LOG:[ExtReader] HpRegen(142) %.2f->%.2f (rb=%.2f)", baseVal, targetVal, rb);
                 sendBridgeLine(b);
+            }
+        } else if (e.key == 126) {
+            uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
+            if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
+                g_baseStatValues[mapKey] = e.value;
+            }
+            float baseVal = g_baseStatValues[mapKey];
+            float targetVal = noDmgOn ? (baseVal + 5000.0f) : baseVal;
+            if (fabsf(e.value - targetVal) > 0.01f) {
+                if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
+            }
+        } else if (e.key == 127) {
+            uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
+            if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
+                g_baseStatValues[mapKey] = e.value;
+            }
+            float baseVal = g_baseStatValues[mapKey];
+            float targetVal = noDmgOn ? (baseVal + 2.50f) : baseVal;
+            if (fabsf(e.value - targetVal) > 0.01f) {
+                if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
             }
         } else if (e.key == 21 || e.key == 22 || e.key == 153) {
             uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
@@ -597,11 +627,27 @@ void applyStatsMod(uintptr_t localPlayer) {
         }
     }
 
-    uintptr_t stat = 0, finalStat = 0, statDic = 0, baseDic = 0;
+    uintptr_t stat = 0, finalStat = 0, statDic = 0, baseDic = 0, catDic = 0, catBaseDic = 0;
     if (!readMem(localPlayer + OFF_CMD_STAT, stat) || !stat) return;
+    readMem(stat + 0x38, catDic);
     readMem(stat + OFF_STAT_FINAL, finalStat);
     readMem(stat + OFF_STAT_BASE_DIC, baseDic);
     if (finalStat) readMem(finalStat + OFF_STATCALC_DIC, statDic);
+
+    if (catDic) {
+        uintptr_t entries = 0;
+        int32_t count = 0;
+        if (readMem(catDic + 0x18, entries) && entries && readMem(catDic + 0x20, count) && count > 0 && count <= 32) {
+            for (int32_t i = 0; i < count; i++) {
+                DictPtrEntry pe{};
+                if (!readMem(entries + 0x20 + static_cast<uintptr_t>(i) * sizeof(DictPtrEntry), pe)) continue;
+                if (pe.hashCode >= 0 && pe.key == 1 && pe.value) { // StatCategory.Base == 1
+                    readMem(pe.value + OFF_STATCALC_DIC, catBaseDic);
+                    break;
+                }
+            }
+        }
+    }
 
     if (stat != g_lastStatCalc) {
         g_lastStatCalc = stat;
@@ -610,10 +656,11 @@ void applyStatsMod(uintptr_t localPlayer) {
 
     int w1 = editStatDic(statDic, 1, dmgOn, mult, noDmgOn, critOn, atkSpdOn, atkSpdMult, spdOn, spdMult, evadeOn, hpRegenOn, luckOn);
     int w2 = editStatDic(baseDic, 2, dmgOn, mult, noDmgOn, critOn, atkSpdOn, atkSpdMult, spdOn, spdMult, evadeOn, hpRegenOn, luckOn);
-    if (!g_loggedDmg && (w1 > 0 || w2 > 0)) {
+    int w3 = editStatDic(catBaseDic, 3, dmgOn, mult, noDmgOn, critOn, atkSpdOn, atkSpdMult, spdOn, spdMult, evadeOn, hpRegenOn, luckOn);
+    if (!g_loggedDmg && (w1 > 0 || w2 > 0 || w3 > 0)) {
         g_loggedDmg = true;
-        char b[96];
-        snprintf(b, sizeof(b), "LOG:[ExtReader] Stats updated (final=%d base=%d)", w1, w2);
+        char b[112];
+        snprintf(b, sizeof(b), "LOG:[ExtReader] Stats updated (final=%d base=%d catBase=%d)", w1, w2, w3);
         sendBridgeLine(b);
     }
 }
