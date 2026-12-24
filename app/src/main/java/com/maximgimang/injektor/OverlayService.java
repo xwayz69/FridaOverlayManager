@@ -99,10 +99,37 @@ public class OverlayService extends Service {
                 && checkSelfPermission(android.Manifest.permission.INTERNET) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             appendLog("[WARN] Izin INTERNET tidak ditemukan di APK! Rebuild & reinstall APK.");
         }
-        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        ensureAccessibilityOverlaySync();
+        ModAccessibilityService acc = ModAccessibilityService.instance;
+        wm = (WindowManager) (acc != null ? acc.getSystemService(WINDOW_SERVICE) : getSystemService(WINDOW_SERVICE));
         setupEspLayer();
         setupMenuLayer();
         startBridgeServer();
+    }
+
+    private void ensureAccessibilityOverlaySync() {
+        if (ModAccessibilityService.instance != null) return;
+        try {
+            String svc = getPackageName() + "/.ModAccessibilityService";
+            String cmd = "CUR=$(settings get secure enabled_accessibility_services 2>/dev/null); "
+                    + "case \"$CUR\" in *\"" + svc + "\"*) ;; "
+                    + "''|null) settings put secure enabled_accessibility_services '" + svc + "' ;; "
+                    + "*) settings put secure enabled_accessibility_services \"$CUR:" + svc + "\" ;; esac; "
+                    + "settings put secure accessibility_enabled 1";
+            Runtime.getRuntime().exec(new String[]{"su", "-c", cmd}).waitFor();
+            for (int i = 0; i < 15 && ModAccessibilityService.instance == null; i++) {
+                Thread.sleep(100);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private int resolveOverlayWindowType() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1 && ModAccessibilityService.instance != null) {
+            return WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
+        }
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
     }
 
     @Override
@@ -149,9 +176,7 @@ public class OverlayService extends Service {
 
     private void setupEspLayer() {
         espView = new EspCanvasView(this);
-        int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                : WindowManager.LayoutParams.TYPE_PHONE;
+        int type = resolveOverlayWindowType();
         espParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 dp(34),
@@ -187,9 +212,7 @@ public class OverlayService extends Service {
     }
 
     private void setupMenuLayer() {
-        int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                : WindowManager.LayoutParams.TYPE_PHONE;
+        int type = resolveOverlayWindowType();
 
         menuParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
