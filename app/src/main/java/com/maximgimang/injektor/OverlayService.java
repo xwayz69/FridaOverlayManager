@@ -104,7 +104,41 @@ public class OverlayService extends Service {
         wm = (WindowManager) (acc != null ? acc.getSystemService(WINDOW_SERVICE) : getSystemService(WINDOW_SERVICE));
         setupEspLayer();
         setupMenuLayer();
+        appendLog("[Overlay] WindowType=" + (acc != null ? "ACCESSIBILITY(2032)" : "APP_OVERLAY(2038)"));
+        ModAccessibilityService.onConnectedCallback = new Runnable() {
+            @Override
+            public void run() {
+                uiHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        reattachToAccessibilityWm();
+                    }
+                });
+            }
+        };
         startBridgeServer();
+    }
+
+    private void reattachToAccessibilityWm() {
+        ModAccessibilityService acc = ModAccessibilityService.instance;
+        if (acc == null) return;
+        WindowManager accWm = (WindowManager) acc.getSystemService(WINDOW_SERVICE);
+        if (accWm == null || accWm == wm) return;
+        try {
+            if (espView != null && wm != null) wm.removeViewImmediate(espView);
+            if (menuRoot != null && wm != null) wm.removeViewImmediate(menuRoot);
+        } catch (Exception ignored) {}
+        wm = accWm;
+        int t = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
+        if (espParams != null && espView != null) {
+            espParams.type = t;
+            try { wm.addView(espView, espParams); } catch (Exception ignored) {}
+        }
+        if (menuParams != null && menuRoot != null) {
+            menuParams.type = t;
+            try { wm.addView(menuRoot, menuParams); } catch (Exception ignored) {}
+        }
+        appendLog("[Overlay] Upgraded to ACCESSIBILITY(2032)");
     }
 
     private void ensureAccessibilityOverlaySync() {

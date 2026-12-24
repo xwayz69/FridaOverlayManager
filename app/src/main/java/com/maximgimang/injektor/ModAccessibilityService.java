@@ -5,11 +5,14 @@ import android.view.accessibility.AccessibilityEvent;
 
 public class ModAccessibilityService extends AccessibilityService {
     public static volatile ModAccessibilityService instance = null;
+    public static volatile Runnable onConnectedCallback = null;
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        Runnable cb = onConnectedCallback;
+        if (cb != null) cb.run();
     }
 
     @Override
