@@ -13,6 +13,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -37,15 +38,22 @@ constexpr uintptr_t OFF_CAM_ROT                  = 0x54;
 constexpr uintptr_t OFF_CAM_FOV                  = 0x64;
 
 // MKCommanderManager fields
+constexpr uintptr_t OFF_CMGR_ALL_LIST            = 0x20;
 constexpr uintptr_t OFF_CMGR_ENEMY_LIST          = 0x30;
 
-// Commander / CharacterMovement / CharacterBattle / CharacterStat fields
+// Commander / CharacterMovement / CharacterBattle / CharacterStat / Skill fields
 constexpr uintptr_t OFF_CMD_STAT                 = 0x70;
 constexpr uintptr_t OFF_CMD_BATTLE               = 0x78;
 constexpr uintptr_t OFF_CMD_MOVEMENT             = 0x80;
+constexpr uintptr_t OFF_CMD_TEAM                 = 0x188;
 constexpr uintptr_t OFF_MOV_PREV_POS             = 0x3C;
 constexpr uintptr_t OFF_BATTLE_HP                = 0x20;
+constexpr uintptr_t OFF_BATTLE_SKILLS            = 0x48;
+constexpr uintptr_t OFF_SKILL_REMAIN_COOL        = 0x2C;
+constexpr uintptr_t OFF_SKILL_REMAIN_INPUT_COOL  = 0x30;
+constexpr uintptr_t OFF_SKILL_REMAIN_ACTIVE_COOL = 0x34;
 constexpr uintptr_t OFF_STAT_FINAL               = 0x40;
+constexpr uintptr_t OFF_STAT_BASE_DIC            = 0x48;
 constexpr uintptr_t OFF_STATCALC_DIC             = 0x10;
 
 struct Vec3 { float x, y, z; };
@@ -193,14 +201,11 @@ void* bridgeThread(void*) {
 }
 
 bool worldToScreen(const Vec3& target, const Vec3& camPos, const Quat& q, float fovDeg, float aspect, float& outNx, float& outNy) {
-    // Rotate (target - camPos) by conjugate(q) into Unity camera space (+Z forward, +X right, +Y up)
     Vec3 d{target.x - camPos.x, target.y - camPos.y, target.z - camPos.z};
     float qx = -q.x, qy = -q.y, qz = -q.z, qw = q.w;
-    // t = 2 * cross(q.xyz, d)
     float tx = 2.0f * (qy * d.z - qz * d.y);
     float ty = 2.0f * (qz * d.x - qx * d.z);
     float tz = 2.0f * (qx * d.y - qy * d.x);
-    // v' = d + qw * t + cross(q.xyz, t)
     float cx = d.x + qw * tx + (qy * tz - qz * ty);
     float cy = d.y + qw * ty + (qz * tx - qx * tz);
     float cz = d.z + qw * tz + (qx * ty - qy * tx);
@@ -222,7 +227,35 @@ struct DictEntry {
 };
 
 uintptr_t g_lastStatCalc = 0;
-std::unordered_map<int32_t, float> g_baseStatValues;
+std::unordered_map<uint64_t, float> g_baseStatValues;
+bool g_loggedDmg = false;
+
+int boostStatDic(uintptr_t statDic, uint64_t tag, bool enabled, float mult) {
+    if (!statDic) return 0;
+    uintptr_t entries = 0;
+    int32_t count = 0;
+    if (!readMem(statDic + 0x18, entries) || !entries) return 0;
+    if (!readMem(statDic + 0x20, count) || count <= 0 || count > 128) return 0;
+    int wrote = 0;
+    for (int32_t i = 0; i < count; i++) {
+        uintptr_t entryAddr = entries + 0x20 + static_cast<uintptr_t>(i) * sizeof(DictEntry);
+        DictEntry e{};
+        if (!readMem(entryAddr, e)) continue;
+        if (e.hashCode < 0) continue;
+        if (e.key == 11 || e.key == 12 || e.key == 152) {
+            uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
+            if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
+                g_baseStatValues[mapKey] = e.value;
+            }
+            float baseVal = g_baseStatValues[mapKey];
+            float targetVal = enabled ? (baseVal * mult) : baseVal;
+            if (fabsf(e.value - targetVal) > 0.01f) {
+                if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
+            }
+        }
+    }
+    return wrote;
+}
 
 void applyMultipleDamage(uintptr_t localPlayer) {
     bool enabled = cfgBool("MULTIPLE_DMG", false);
@@ -230,35 +263,63 @@ void applyMultipleDamage(uintptr_t localPlayer) {
     if (mult < 1.0f) mult = 1.0f;
     if (mult > 100.0f) mult = 100.0f;
 
-    uintptr_t stat = 0, finalStat = 0, statDic = 0;
+    uintptr_t stat = 0, finalStat = 0, statDic = 0, baseDic = 0;
     if (!readMem(localPlayer + OFF_CMD_STAT, stat) || !stat) return;
-    if (!readMem(stat + OFF_STAT_FINAL, finalStat) || !finalStat) return;
-    if (!readMem(finalStat + OFF_STATCALC_DIC, statDic) || !statDic) return;
+    readMem(stat + OFF_STAT_FINAL, finalStat);
+    readMem(stat + OFF_STAT_BASE_DIC, baseDic);
+    if (finalStat) readMem(finalStat + OFF_STATCALC_DIC, statDic);
 
-    if (finalStat != g_lastStatCalc) {
-        g_lastStatCalc = finalStat;
+    if (stat != g_lastStatCalc) {
+        g_lastStatCalc = stat;
         g_baseStatValues.clear();
     }
 
-    uintptr_t entries = 0;
-    int32_t count = 0;
-    if (!readMem(statDic + 0x18, entries) || !entries) return;
-    if (!readMem(statDic + 0x20, count) || count <= 0 || count > 128) return;
+    int w1 = boostStatDic(statDic, 1, enabled, mult);
+    int w2 = boostStatDic(baseDic, 2, enabled, mult);
+    if (!g_loggedDmg && (w1 > 0 || w2 > 0)) {
+        g_loggedDmg = true;
+        char b[96];
+        snprintf(b, sizeof(b), "LOG:[ExtReader] DMG boosted (final=%d base=%d)", w1, w2);
+        sendBridgeLine(b);
+    }
+}
 
-    for (int32_t i = 0; i < count; i++) {
-        uintptr_t entryAddr = entries + 0x20 + static_cast<uintptr_t>(i) * sizeof(DictEntry);
-        DictEntry e{};
-        if (!readMem(entryAddr, e)) continue;
-        if (e.hashCode < 0) continue;
-        if (e.key == 11 || e.key == 12 || e.key == 152) {
-            if (g_baseStatValues.find(e.key) == g_baseStatValues.end()) {
-                g_baseStatValues[e.key] = e.value;
-            }
-            float baseVal = g_baseStatValues[e.key];
-            float targetVal = enabled ? (baseVal * mult) : baseVal;
-            if (fabsf(e.value - targetVal) > 0.01f) {
-                writeMem(entryAddr + 0x0C, targetVal);
-            }
+void applyNoCooldown(uintptr_t localPlayer) {
+    if (!cfgBool("NO_CD", false)) return;
+    uintptr_t battle = 0, skills = 0, items = 0;
+    int32_t size = 0;
+    if (!readMem(localPlayer + OFF_CMD_BATTLE, battle) || !battle) return;
+    if (!readMem(battle + OFF_BATTLE_SKILLS, skills) || !skills) return;
+    if (!readMem(skills + 0x10, items) || !items) return;
+    if (!readMem(skills + 0x18, size) || size <= 0 || size > 32) return;
+
+    float zero = 0.0f;
+    for (int32_t i = 0; i < size; i++) {
+        uintptr_t skill = 0;
+        if (!readMem(items + 0x20 + static_cast<uintptr_t>(i) * 8, skill) || !skill) continue;
+        float rem = 0.0f;
+        if (readMem(skill + OFF_SKILL_REMAIN_COOL, rem) && rem > 0.01f) {
+            writeMem(skill + OFF_SKILL_REMAIN_COOL, zero);
+        }
+        if (readMem(skill + OFF_SKILL_REMAIN_INPUT_COOL, rem) && rem > 0.01f) {
+            writeMem(skill + OFF_SKILL_REMAIN_INPUT_COOL, zero);
+        }
+        if (readMem(skill + OFF_SKILL_REMAIN_ACTIVE_COOL, rem) && rem > 0.01f) {
+            writeMem(skill + OFF_SKILL_REMAIN_ACTIVE_COOL, zero);
+        }
+    }
+}
+
+void collectContainer(uintptr_t listPtr, std::vector<uintptr_t>& out, std::unordered_set<uintptr_t>& seen) {
+    if (!listPtr) return;
+    uintptr_t items = 0;
+    int32_t size = 0;
+    if (!readMem(listPtr + 0x10, items) || !items) return;
+    if (!readMem(listPtr + 0x18, size) || size <= 0 || size > 96) return;
+    for (int32_t i = 0; i < size; i++) {
+        uintptr_t ent = 0;
+        if (readMem(items + 0x20 + static_cast<uintptr_t>(i) * 8, ent) && ent) {
+            if (seen.insert(ent).second) out.push_back(ent);
         }
     }
 }
@@ -279,6 +340,7 @@ int main(int argc, char** argv) {
     g_memFd = open(memPath, O_RDWR);
     if (g_memFd < 0) {
         g_memFd = open(memPath, O_RDONLY);
+        sendBridgeLine("LOG:[ExtReader WARN] /proc/pid/mem opened read-only");
     }
     if (g_memFd < 0) {
         sendBridgeLine("LOG:[ExtReader ERR] Cannot open /proc/pid/mem");
@@ -324,6 +386,7 @@ int main(int argc, char** argv) {
         }
 
         applyMultipleDamage(localPlayer);
+        applyNoCooldown(localPlayer);
 
         if (!cfgBool("ESP_OVERLAY", true)) {
             sendBridgeLine("ESP:[]");
@@ -342,12 +405,20 @@ int main(int argc, char** argv) {
         if (readMem(localPlayer + OFF_CMD_MOVEMENT, localMov) && localMov) {
             readMem(localMov + OFF_MOV_PREV_POS, myPos);
         }
+        int32_t myTeam = 0;
+        readMem(localPlayer + OFF_CMD_TEAM, myTeam);
 
-        uintptr_t enemyList = 0, items = 0;
-        int32_t size = 0;
-        if (!readMem(cmdMgr + OFF_CMGR_ENEMY_LIST, enemyList) || !enemyList) continue;
-        if (!readMem(enemyList + 0x10, items) || !items) continue;
-        if (!readMem(enemyList + 0x18, size) || size <= 0 || size > 64) {
+        std::vector<uintptr_t> targets;
+        std::unordered_set<uintptr_t> seen;
+        uintptr_t enemyList = 0, allList = 0;
+        readMem(cmdMgr + OFF_CMGR_ENEMY_LIST, enemyList);
+        collectContainer(enemyList, targets, seen);
+        if (cfgBool("ESP_PLAYER", true)) {
+            readMem(cmdMgr + OFF_CMGR_ALL_LIST, allList);
+            collectContainer(allList, targets, seen);
+        }
+
+        if (targets.empty()) {
             sendBridgeLine("ESP:[]");
             continue;
         }
@@ -358,15 +429,18 @@ int main(int argc, char** argv) {
         std::string out = "ESP:[";
         bool first = true;
         char item[200];
-        for (int32_t i = 0; i < size; i++) {
-            uintptr_t ent = 0;
-            if (!readMem(items + 0x20 + static_cast<uintptr_t>(i) * 8, ent) || !ent) continue;
+        for (uintptr_t ent : targets) {
+            if (ent == localPlayer) continue;
 
             uintptr_t battle = 0;
             int32_t hp = 0;
             if (readMem(ent + OFF_CMD_BATTLE, battle) && battle) {
                 if (readMem(battle + OFF_BATTLE_HP, hp) && hp <= 0) continue;
             }
+
+            int32_t team = 0;
+            readMem(ent + OFF_CMD_TEAM, team);
+            bool isAllyOrOtherPlayer = (team == myTeam);
 
             uintptr_t mov = 0;
             Vec3 feet{};
@@ -391,9 +465,11 @@ int main(int argc, char** argv) {
             float cy = (fy + hy) * 0.5f;
 
             if (fx >= -0.1f && fx <= 1.1f && cy >= -0.1f && cy <= 1.1f) {
+                const char* col = isAllyOrOtherPlayer ? "#38BDF8" : "#EF4444";
+                const char* tag = isAllyOrOtherPlayer ? "Player" : "HP";
                 int n = snprintf(item, sizeof(item),
-                    "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"color\":\"#EF4444\",\"label\":\"HP %d [%dm]\"}",
-                    first ? "" : ",", fx, cy, boxW, boxH, hp, static_cast<int>(dist));
+                    "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"color\":\"%s\",\"label\":\"%s %d [%dm]\"}",
+                    first ? "" : ",", fx, cy, boxW, boxH, col, tag, hp, static_cast<int>(dist));
                 if (n > 0) out.append(item, n);
                 first = false;
             }
