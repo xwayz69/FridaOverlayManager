@@ -275,7 +275,7 @@ bool g_loggedSpeed = false;
 
 void applySpeedMod(uintptr_t localPlayer) {
     bool on = cfgBool("SPEED_HACK", false);
-    float mult = cfgFloat("SPEED_MULT", 1.5f);
+    float mult = cfgFloat("SPEED_MULT", 1.25f);
     if (mult < 1.0f) mult = 1.0f;
     if (mult > 2.5f) mult = 2.5f;
 
@@ -445,7 +445,7 @@ void applyStatsMod(uintptr_t localPlayer) {
     float atkSpdMult = cfgFloat("ATK_SPEED_MULT", 2.5f);
     if (atkSpdMult < 1.0f) atkSpdMult = 1.0f;
     if (atkSpdMult > 5.0f) atkSpdMult = 5.0f;
-    float spdMult = cfgFloat("SPEED_MULT", 1.5f);
+    float spdMult = cfgFloat("SPEED_MULT", 1.25f);
     if (spdMult < 1.0f) spdMult = 1.0f;
     if (spdMult > 2.5f) spdMult = 2.5f;
 

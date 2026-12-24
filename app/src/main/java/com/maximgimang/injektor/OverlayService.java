@@ -804,7 +804,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("ATK_SPEED", "true");
                 jsConfigMap.put("ATK_SPEED_MULT", "2.5");
                 jsConfigMap.put("SPEED_HACK", "true");
-                jsConfigMap.put("SPEED_MULT", "1.5");
+                jsConfigMap.put("SPEED_MULT", "1.25");
                 jsConfigMap.put("MULTIPLE_DMG", "true");
                 jsConfigMap.put("DAMAGE_MULT", "10.0");
                 jsConfigMap.put("EVADE_BOOST", "true");
