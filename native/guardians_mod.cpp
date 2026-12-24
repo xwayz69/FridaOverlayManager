@@ -1,7 +1,6 @@
-#include <android/log.h>
 #include <arpa/inet.h>
-#include <dlfcn.h>
-#include <link.h>
+#include <fcntl.h>
+#include <math.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -9,29 +8,83 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <time.h>
 #include <unistd.h>
 
-#include <cmath>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
-#include "Dobby/dobby.h"
-
-#define LOG_TAG "MaximModGuardians"
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
-
 namespace {
 
 constexpr int BRIDGE_PORT = 27055;
 
-struct Vec3 {
-    float x;
-    float y;
-    float z;
-};
+// Dump2 (com.valofe.guardians 1.0.20) ARM64 offsets
+constexpr uintptr_t OFF_SINGLETON_LEVEL_TYPEINFO = 0x58375D8;
+constexpr uintptr_t OFF_IL2CPP_STATIC_FIELDS     = 0xB8;
+
+// Level fields
+constexpr uintptr_t OFF_LEVEL_BASE_GAME_MGR      = 0x20;
+constexpr uintptr_t OFF_LEVEL_COMMANDER_MGR      = 0x38;
+
+// BaseGameManager fields
+constexpr uintptr_t OFF_BGM_PLAYER               = 0x20;
+constexpr uintptr_t OFF_BGM_CAMERA_MAN           = 0x30;
+
+// MKCameraMan fields
+constexpr uintptr_t OFF_CAM_POS                  = 0x48;
+constexpr uintptr_t OFF_CAM_ROT                  = 0x54;
+constexpr uintptr_t OFF_CAM_FOV                  = 0x64;
+
+// MKCommanderManager fields
+constexpr uintptr_t OFF_CMGR_ENEMY_LIST          = 0x30;
+
+// Commander / CharacterMovement / CharacterBattle / CharacterStat fields
+constexpr uintptr_t OFF_CMD_STAT                 = 0x70;
+constexpr uintptr_t OFF_CMD_BATTLE               = 0x78;
+constexpr uintptr_t OFF_CMD_MOVEMENT             = 0x80;
+constexpr uintptr_t OFF_MOV_PREV_POS             = 0x3C;
+constexpr uintptr_t OFF_BATTLE_HP                = 0x20;
+constexpr uintptr_t OFF_STAT_FINAL               = 0x40;
+constexpr uintptr_t OFF_STATCALC_DIC             = 0x10;
+
+struct Vec3 { float x, y, z; };
+struct Quat { float x, y, z, w; };
+
+int g_pid = 0;
+int g_memFd = -1;
+
+template <typename T>
+bool readMem(uintptr_t addr, T& out) {
+    if (g_memFd < 0 || addr < 0x10000000ULL || addr > 0x0000800000000000ULL) return false;
+    return pread64(g_memFd, &out, sizeof(T), static_cast<off64_t>(addr)) == sizeof(T);
+}
+
+template <typename T>
+bool writeMem(uintptr_t addr, const T& val) {
+    if (g_memFd < 0 || addr < 0x10000000ULL || addr > 0x0000800000000000ULL) return false;
+    return pwrite64(g_memFd, &val, sizeof(T), static_cast<off64_t>(addr)) == sizeof(T);
+}
+
+uintptr_t findLibIl2cppBase(int pid) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/maps", pid);
+    FILE* fp = fopen(path, "r");
+    if (!fp) return 0;
+    char line[512];
+    uintptr_t base = 0;
+    while (fgets(line, sizeof(line), fp)) {
+        if (strstr(line, "libil2cpp.so")) {
+            unsigned long start = 0;
+            if (sscanf(line, "%lx-", &start) == 1) {
+                base = static_cast<uintptr_t>(start);
+                break;
+            }
+        }
+    }
+    fclose(fp);
+    return base;
+}
 
 std::mutex g_cfgMutex;
 std::unordered_map<std::string, std::string> g_cfg;
@@ -67,8 +120,7 @@ void parseCfgJsonLine(const std::string& json) {
         if (v1 == std::string::npos) break;
         size_t v2 = json.find('"', v1 + 1);
         if (v2 == std::string::npos) break;
-        std::string val = json.substr(v1 + 1, v2 - v1 - 1);
-        g_cfg[key] = val;
+        g_cfg[key] = json.substr(v1 + 1, v2 - v1 - 1);
         pos = v2 + 1;
     }
 }
@@ -113,7 +165,7 @@ void* bridgeThread(void*) {
                     std::lock_guard<std::mutex> lk(g_sockMutex);
                     g_sockFd = fd;
                 }
-                sendBridgeLine("LOG:[Native] Connected (Guardians)");
+                sendBridgeLine("LOG:[ExtReader] Connected (Guardians no-inject)");
                 char buf[2048];
                 std::string pending;
                 while (true) {
@@ -140,327 +192,215 @@ void* bridgeThread(void*) {
     return nullptr;
 }
 
-struct LibMatch {
-    uintptr_t base;
-    char path[512];
+bool worldToScreen(const Vec3& target, const Vec3& camPos, const Quat& q, float fovDeg, float aspect, float& outNx, float& outNy) {
+    // Rotate (target - camPos) by conjugate(q) into Unity camera space (+Z forward, +X right, +Y up)
+    Vec3 d{target.x - camPos.x, target.y - camPos.y, target.z - camPos.z};
+    float qx = -q.x, qy = -q.y, qz = -q.z, qw = q.w;
+    // t = 2 * cross(q.xyz, d)
+    float tx = 2.0f * (qy * d.z - qz * d.y);
+    float ty = 2.0f * (qz * d.x - qx * d.z);
+    float tz = 2.0f * (qx * d.y - qy * d.x);
+    // v' = d + qw * t + cross(q.xyz, t)
+    float cx = d.x + qw * tx + (qy * tz - qz * ty);
+    float cy = d.y + qw * ty + (qz * tx - qx * tz);
+    float cz = d.z + qw * tz + (qx * ty - qy * tx);
+
+    if (cz <= 0.2f) return false;
+    float tanHalf = tanf((fovDeg > 5.0f && fovDeg < 150.0f ? fovDeg : 50.0f) * 0.5f * 3.14159265f / 180.0f);
+    float ndcY = cy / (cz * tanHalf);
+    float ndcX = cx / (cz * tanHalf * aspect);
+    outNx = 0.5f + ndcX * 0.5f;
+    outNy = 0.5f - ndcY * 0.5f;
+    return true;
+}
+
+struct DictEntry {
+    int32_t hashCode;
+    int32_t next;
+    int32_t key;
+    float value;
 };
 
-int phdrCb(struct dl_phdr_info* info, size_t, void* data) {
-    if (!info->dlpi_name) return 0;
-    if (strstr(info->dlpi_name, "libil2cpp.so")) {
-        auto* out = reinterpret_cast<LibMatch*>(data);
-        out->base = static_cast<uintptr_t>(info->dlpi_addr);
-        snprintf(out->path, sizeof(out->path), "%s", info->dlpi_name);
-        return 1;
+uintptr_t g_lastStatCalc = 0;
+std::unordered_map<int32_t, float> g_baseStatValues;
+
+void applyMultipleDamage(uintptr_t localPlayer) {
+    bool enabled = cfgBool("MULTIPLE_DMG", false);
+    float mult = cfgFloat("DAMAGE_MULT", 5.0f);
+    if (mult < 1.0f) mult = 1.0f;
+    if (mult > 100.0f) mult = 100.0f;
+
+    uintptr_t stat = 0, finalStat = 0, statDic = 0;
+    if (!readMem(localPlayer + OFF_CMD_STAT, stat) || !stat) return;
+    if (!readMem(stat + OFF_STAT_FINAL, finalStat) || !finalStat) return;
+    if (!readMem(finalStat + OFF_STATCALC_DIC, statDic) || !statDic) return;
+
+    if (finalStat != g_lastStatCalc) {
+        g_lastStatCalc = finalStat;
+        g_baseStatValues.clear();
     }
-    return 0;
-}
 
-LibMatch findIl2Cpp() {
-    LibMatch m{0, {0}};
-    dl_iterate_phdr(phdrCb, &m);
-    return m;
-}
+    uintptr_t entries = 0;
+    int32_t count = 0;
+    if (!readMem(statDic + 0x18, entries) || !entries) return;
+    if (!readMem(statDic + 0x20, count) || count <= 0 || count > 128) return;
 
-#ifdef __aarch64__
-using FnDomainGet = void* (*)();
-using FnDomainAsm = void** (*)(void* domain, size_t* size);
-using FnAsmGetImg = void* (*)(void* asmObj);
-using FnImgGetName = const char* (*)(void* img);
-using FnClassFromName = void* (*)(void* img, const char* ns, const char* name);
-using FnMethodFromName = void* (*)(void* klass, const char* name, int argsCount);
-using FnResolveIcall = void* (*)(const char* name);
-
-struct MethodInfoHead {
-    void* methodPointer;
-};
-
-void* g_fnCamMain = nullptr;
-void* g_fnW2S = nullptr;
-void* g_fnScrW = nullptr;
-void* g_fnScrH = nullptr;
-void* g_fnGetTrns = nullptr;
-void* g_fnGetPos = nullptr;
-void* g_fnCmdUpdate = nullptr;
-void* g_fnCmdIsPlayer = nullptr;
-void* g_fnBattleIsDead = nullptr;
-void* g_fnCalcAtk = nullptr;
-void* g_fnCalcFix = nullptr;
-
-constexpr uintptr_t GD_CMD_STAT_OFF = 0x70;
-constexpr uintptr_t GD_CMD_BATTLE_OFF = 0x78;
-constexpr uintptr_t GD_CMD_TEAM_OFF = 0x188;
-constexpr uintptr_t GD_STAT_FINAL_OFF = 0x40;
-
-void* g_localCmd = nullptr;
-void* g_localStatCalc = nullptr;
-bool g_loggedLocal = false;
-std::mutex g_entMutex;
-std::vector<void*> g_commanders;
-
-using FnStaticPtr = void* (*)();
-using FnPtrPtr = void* (*)(void*);
-using FnWorldToScreen = Vec3 (*)(void* cam, Vec3 pos);
-using FnScreenInt = int (*)();
-using FnTrnsVec3 = Vec3 (*)(void* trns);
-using FnBoolSelf = bool (*)(void* self);
-
-void (*orig_CmdOnUpdate)(void* self, float deltaTime) = nullptr;
-float (*orig_CalcAtkPower)(void* self) = nullptr;
-float (*orig_CalcFixDmg)(void* self) = nullptr;
-
-bool isValidPtr(void* p) {
-    uintptr_t v = reinterpret_cast<uintptr_t>(p);
-    return v > 0x10000000ULL && v < 0x0000800000000000ULL;
-}
-
-float hook_CalcAtkPower(void* self) {
-    float val = orig_CalcAtkPower ? orig_CalcAtkPower(self) : 0.0f;
-    if (cfgBool("MULTIPLE_DMG", false) && self != nullptr && self == g_localStatCalc) {
-        float mult = cfgFloat("DAMAGE_MULT", 5.0f);
-        if (mult > 1.0f && mult <= 100.0f) val *= mult;
-    }
-    return val;
-}
-
-float hook_CalcFixDmg(void* self) {
-    float val = orig_CalcFixDmg ? orig_CalcFixDmg(self) : 0.0f;
-    if (cfgBool("MULTIPLE_DMG", false) && self != nullptr && self == g_localStatCalc) {
-        float mult = cfgFloat("DAMAGE_MULT", 5.0f);
-        if (mult > 1.0f && mult <= 100.0f) val *= mult;
-    }
-    return val;
-}
-
-uint64_t g_lastEspMs = 0;
-
-uint64_t nowMs() {
-    struct timespec ts{};
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return static_cast<uint64_t>(ts.tv_sec) * 1000ULL + static_cast<uint64_t>(ts.tv_nsec) / 1000000ULL;
-}
-
-Vec3 getCmdPos(void* cmd) {
-    if (!g_fnGetTrns || !g_fnGetPos) return {0, 0, 0};
-    auto fnTrns = reinterpret_cast<FnPtrPtr>(g_fnGetTrns);
-    auto fnPos = reinterpret_cast<FnTrnsVec3>(g_fnGetPos);
-    void* trns = fnTrns(cmd);
-    if (!isValidPtr(trns)) return {0, 0, 0};
-    return fnPos(trns);
-}
-
-void hook_CmdOnUpdate(void* self, float deltaTime) {
-    if (orig_CmdOnUpdate) orig_CmdOnUpdate(self, deltaTime);
-    if (!isValidPtr(self)) return;
-
-    {
-        std::lock_guard<std::mutex> lk(g_entMutex);
-        bool found = false;
-        for (void* c : g_commanders) {
-            if (c == self) { found = true; break; }
-        }
-        if (!found && g_commanders.size() < 64) {
-            g_commanders.push_back(self);
+    for (int32_t i = 0; i < count; i++) {
+        uintptr_t entryAddr = entries + 0x20 + static_cast<uintptr_t>(i) * sizeof(DictEntry);
+        DictEntry e{};
+        if (!readMem(entryAddr, e)) continue;
+        if (e.hashCode < 0) continue;
+        if (e.key == 11 || e.key == 12 || e.key == 152) {
+            if (g_baseStatValues.find(e.key) == g_baseStatValues.end()) {
+                g_baseStatValues[e.key] = e.value;
+            }
+            float baseVal = g_baseStatValues[e.key];
+            float targetVal = enabled ? (baseVal * mult) : baseVal;
+            if (fabsf(e.value - targetVal) > 0.01f) {
+                writeMem(entryAddr + 0x0C, targetVal);
+            }
         }
     }
-
-    auto fnIsPlayer = reinterpret_cast<FnBoolSelf>(g_fnCmdIsPlayer);
-    if (fnIsPlayer && fnIsPlayer(self)) {
-        g_localCmd = self;
-        void* stat = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(self) + GD_CMD_STAT_OFF);
-        if (isValidPtr(stat)) {
-            g_localStatCalc = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(stat) + GD_STAT_FINAL_OFF);
-        }
-        if (!g_loggedLocal) {
-            g_loggedLocal = true;
-            sendBridgeLine("LOG:[Guardians] Local Commander active!");
-        }
-    }
-
-    if (self != g_localCmd) return;
-
-    uint64_t t = nowMs();
-    if (t - g_lastEspMs < 16) return;
-    g_lastEspMs = t;
-
-    if (!cfgBool("ESP_OVERLAY", true)) {
-        sendBridgeLine("ESP:[]");
-        return;
-    }
-
-    auto fnCamMain = reinterpret_cast<FnStaticPtr>(g_fnCamMain);
-    auto fnW2S = reinterpret_cast<FnWorldToScreen>(g_fnW2S);
-    auto fnScrW = reinterpret_cast<FnScreenInt>(g_fnScrW);
-    auto fnScrH = reinterpret_cast<FnScreenInt>(g_fnScrH);
-    auto fnIsDead = reinterpret_cast<FnBoolSelf>(g_fnBattleIsDead);
-    if (!fnCamMain || !fnW2S || !fnScrW || !fnScrH) return;
-
-    void* cam = fnCamMain();
-    if (!isValidPtr(cam)) return;
-    int sw = fnScrW();
-    int sh = fnScrH();
-    if (sw <= 0 || sh <= 0) return;
-
-    Vec3 myPos = getCmdPos(g_localCmd);
-    int32_t myTeam = *reinterpret_cast<int32_t*>(reinterpret_cast<uintptr_t>(g_localCmd) + GD_CMD_TEAM_OFF);
-    float maxDist = cfgFloat("ESP_MAX_DISTANCE", 150.0f);
-
-    std::vector<void*> snap;
-    {
-        std::lock_guard<std::mutex> lk(g_entMutex);
-        snap = g_commanders;
-    }
-
-    std::string out = "ESP:[";
-    bool first = true;
-    char item[200];
-    for (void* ent : snap) {
-        if (!isValidPtr(ent) || ent == g_localCmd) continue;
-        int32_t team = *reinterpret_cast<int32_t*>(reinterpret_cast<uintptr_t>(ent) + GD_CMD_TEAM_OFF);
-        if (team == myTeam) continue;
-
-        void* battle = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(ent) + GD_CMD_BATTLE_OFF);
-        if (isValidPtr(battle) && fnIsDead && fnIsDead(battle)) continue;
-
-        Vec3 feet = getCmdPos(ent);
-        float dx = feet.x - myPos.x;
-        float dy = feet.y - myPos.y;
-        float dz = feet.z - myPos.z;
-        float dist = sqrtf(dx * dx + dy * dy + dz * dz);
-        if (dist > maxDist || dist < 0.2f) continue;
-
-        Vec3 head{feet.x, feet.y + 1.85f, feet.z};
-        Vec3 sFeet = fnW2S(cam, feet);
-        Vec3 sHead = fnW2S(cam, head);
-        if (sFeet.z <= 0.1f || sHead.z <= 0.1f) continue;
-
-        float fSw = static_cast<float>(sw);
-        float fSh = static_cast<float>(sh);
-        float cx = sFeet.x / fSw;
-        float feetNy = 1.0f - (sFeet.y / fSh);
-        float headNy = 1.0f - (sHead.y / fSh);
-        float boxH = fabsf(feetNy - headNy);
-        if (boxH < 0.05f) boxH = 0.05f;
-        if (boxH > 0.30f) boxH = 0.30f;
-        float boxW = boxH * 0.55f;
-        float cy = (feetNy + headNy) * 0.5f;
-
-        if (cx >= -0.1f && cx <= 1.1f && cy >= -0.1f && cy <= 1.1f) {
-            int n = snprintf(item, sizeof(item),
-                "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"color\":\"#EF4444\",\"label\":\"Enemy [%dm]\"}",
-                first ? "" : ",", cx, cy, boxW, boxH, static_cast<int>(dist));
-            if (n > 0) out.append(item, n);
-            first = false;
-        }
-    }
-    out += "]";
-    sendBridgeLine(out);
-}
-
-void* resolveMethodPtr(FnClassFromName fnClass, FnMethodFromName fnMethod, void* img, const char* ns, const char* cls, const char* m, int argc) {
-    if (!img || !fnClass || !fnMethod) return nullptr;
-    void* k = fnClass(img, ns, cls);
-    if (!k) return nullptr;
-    auto* mi = reinterpret_cast<MethodInfoHead*>(fnMethod(k, m, argc));
-    return mi ? mi->methodPointer : nullptr;
-}
-
-void installGuardiansHooks(const LibMatch& lib) {
-    void* h = dlopen(lib.path, RTLD_NOLOAD);
-    if (!h) h = dlopen("libil2cpp.so", RTLD_NOLOAD);
-
-    auto fnDomainGet = h ? reinterpret_cast<FnDomainGet>(dlsym(h, "il2cpp_domain_get")) : nullptr;
-    auto fnDomainAsm = h ? reinterpret_cast<FnDomainAsm>(dlsym(h, "il2cpp_domain_get_assemblies")) : nullptr;
-    auto fnAsmImg = h ? reinterpret_cast<FnAsmGetImg>(dlsym(h, "il2cpp_assembly_get_image")) : nullptr;
-    auto fnImgName = h ? reinterpret_cast<FnImgGetName>(dlsym(h, "il2cpp_image_get_name")) : nullptr;
-    auto fnClass = h ? reinterpret_cast<FnClassFromName>(dlsym(h, "il2cpp_class_from_name")) : nullptr;
-    auto fnMethod = h ? reinterpret_cast<FnMethodFromName>(dlsym(h, "il2cpp_class_get_method_from_name")) : nullptr;
-
-    void* imgCSharp = nullptr;
-    void* imgCore = nullptr;
-    if (fnDomainGet && fnDomainAsm && fnAsmImg && fnImgName) {
-        void* dom = fnDomainGet();
-        size_t count = 0;
-        void** asms = dom ? fnDomainAsm(dom, &count) : nullptr;
-        for (size_t i = 0; i < count; i++) {
-            void* img = fnAsmImg(asms[i]);
-            const char* name = img ? fnImgName(img) : nullptr;
-            if (!name) continue;
-            if (strcmp(name, "Assembly-CSharp.dll") == 0) imgCSharp = img;
-            else if (strcmp(name, "UnityEngine.CoreModule.dll") == 0) imgCore = img;
-        }
-    }
-
-    uintptr_t base = lib.base;
-    g_fnCamMain = resolveMethodPtr(fnClass, fnMethod, imgCore, "UnityEngine", "Camera", "get_main", 0);
-    g_fnW2S = resolveMethodPtr(fnClass, fnMethod, imgCore, "UnityEngine", "Camera", "WorldToScreenPoint", 1);
-    g_fnScrW = resolveMethodPtr(fnClass, fnMethod, imgCore, "UnityEngine", "Screen", "get_width", 0);
-    g_fnScrH = resolveMethodPtr(fnClass, fnMethod, imgCore, "UnityEngine", "Screen", "get_height", 0);
-    g_fnGetTrns = resolveMethodPtr(fnClass, fnMethod, imgCore, "UnityEngine", "Component", "get_transform", 0);
-    g_fnGetPos = resolveMethodPtr(fnClass, fnMethod, imgCore, "UnityEngine", "Transform", "get_position", 0);
-
-    g_fnCmdUpdate = resolveMethodPtr(fnClass, fnMethod, imgCSharp, "", "Commander", "OnUpdate", 1);
-    g_fnCmdIsPlayer = resolveMethodPtr(fnClass, fnMethod, imgCSharp, "", "Commander", "IsPlayer", 0);
-    g_fnBattleIsDead = resolveMethodPtr(fnClass, fnMethod, imgCSharp, "", "CharacterBattle", "get_IsDeathState", 0);
-    g_fnCalcAtk = resolveMethodPtr(fnClass, fnMethod, imgCSharp, "", "StatCalculator", "get_CalculateAttackPower", 0);
-    g_fnCalcFix = resolveMethodPtr(fnClass, fnMethod, imgCSharp, "", "StatCalculator", "get_CalculateFixDamage", 0);
-
-    if (!g_fnCamMain) g_fnCamMain = reinterpret_cast<void*>(base + 0x508D884);
-    if (!g_fnW2S) g_fnW2S = reinterpret_cast<void*>(base + 0x508CFD0);
-    if (!g_fnScrW) g_fnScrW = reinterpret_cast<void*>(base + 0x50A3E5C);
-    if (!g_fnScrH) g_fnScrH = reinterpret_cast<void*>(base + 0x50A3E84);
-    if (!g_fnGetTrns) g_fnGetTrns = reinterpret_cast<void*>(base + 0x5101150);
-    if (!g_fnGetPos) g_fnGetPos = reinterpret_cast<void*>(base + 0x5117E18);
-    if (!g_fnCmdUpdate) g_fnCmdUpdate = reinterpret_cast<void*>(base + 0x27FB524);
-    if (!g_fnCmdIsPlayer) g_fnCmdIsPlayer = reinterpret_cast<void*>(base + 0x2801A54);
-    if (!g_fnBattleIsDead) g_fnBattleIsDead = reinterpret_cast<void*>(base + 0x28355D4);
-    if (!g_fnCalcAtk) g_fnCalcAtk = reinterpret_cast<void*>(base + 0x2855424);
-    if (!g_fnCalcFix) g_fnCalcFix = reinterpret_cast<void*>(base + 0x285537C);
-
-    char msg[192];
-    snprintf(msg, sizeof(msg), "LOG:[Guardians] imgCSharp=%d base=0x%lx OnUpdate=%p",
-             imgCSharp ? 1 : 0, static_cast<unsigned long>(base), g_fnCmdUpdate);
-    sendBridgeLine(msg);
-
-    if (g_fnCmdUpdate) {
-        DobbyHook(g_fnCmdUpdate, reinterpret_cast<void*>(hook_CmdOnUpdate), reinterpret_cast<void**>(&orig_CmdOnUpdate));
-    }
-    if (g_fnCalcAtk) {
-        DobbyHook(g_fnCalcAtk, reinterpret_cast<void*>(hook_CalcAtkPower), reinterpret_cast<void**>(&orig_CalcAtkPower));
-    }
-    if (g_fnCalcFix) {
-        DobbyHook(g_fnCalcFix, reinterpret_cast<void*>(hook_CalcFixDmg), reinterpret_cast<void**>(&orig_CalcFixDmg));
-    }
-    sendBridgeLine("LOG:[Guardians] Hooks v2 installed");
-}
-#endif
-
-void* initThread(void*) {
-#ifdef __aarch64__
-    LibMatch lib{0, {0}};
-    for (int i = 0; i < 60; i++) {
-        lib = findIl2Cpp();
-        if (lib.base != 0) break;
-        usleep(250000);
-    }
-    if (lib.base != 0) {
-        sendBridgeLine("LOG:[Guardians] Waiting 15s for startup check...");
-        sleep(15);
-        installGuardiansHooks(lib);
-    } else {
-        sendBridgeLine("LOG:[Guardians] libil2cpp.so not found");
-    }
-#endif
-    return nullptr;
-}
-
-__attribute__((constructor))
-void onMaximModLoad() {
-    pthread_t t1{}, t2{};
-    pthread_create(&t1, nullptr, bridgeThread, nullptr);
-    pthread_detach(t1);
-    pthread_create(&t2, nullptr, initThread, nullptr);
-    pthread_detach(t2);
 }
 
 } // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) return 1;
+    g_pid = atoi(argv[1]);
+    if (g_pid <= 0) return 1;
+
+    pthread_t bt{};
+    pthread_create(&bt, nullptr, bridgeThread, nullptr);
+    pthread_detach(bt);
+
+    char memPath[64];
+    snprintf(memPath, sizeof(memPath), "/proc/%d/mem", g_pid);
+    g_memFd = open(memPath, O_RDWR);
+    if (g_memFd < 0) {
+        g_memFd = open(memPath, O_RDONLY);
+    }
+    if (g_memFd < 0) {
+        sendBridgeLine("LOG:[ExtReader ERR] Cannot open /proc/pid/mem");
+        return 1;
+    }
+
+    uintptr_t il2cppBase = 0;
+    for (int i = 0; i < 60; i++) {
+        il2cppBase = findLibIl2cppBase(g_pid);
+        if (il2cppBase != 0) break;
+        usleep(250000);
+    }
+    if (!il2cppBase) {
+        sendBridgeLine("LOG:[ExtReader ERR] libil2cpp.so not found");
+        return 1;
+    }
+
+    char logBuf[160];
+    snprintf(logBuf, sizeof(logBuf), "LOG:[ExtReader] Attached pid=%d base=0x%lx", g_pid, static_cast<unsigned long>(il2cppBase));
+    sendBridgeLine(logBuf);
+
+    bool loggedActive = false;
+    while (true) {
+        usleep(20000); // 50 FPS external loop
+
+        uintptr_t typeInfo = 0, staticFields = 0, level = 0;
+        if (!readMem(il2cppBase + OFF_SINGLETON_LEVEL_TYPEINFO, typeInfo) || !typeInfo) continue;
+        if (!readMem(typeInfo + OFF_IL2CPP_STATIC_FIELDS, staticFields) || !staticFields) continue;
+        if (!readMem(staticFields, level) || !level) continue;
+
+        uintptr_t bgm = 0, cmdMgr = 0;
+        if (!readMem(level + OFF_LEVEL_BASE_GAME_MGR, bgm) || !bgm) continue;
+        if (!readMem(level + OFF_LEVEL_COMMANDER_MGR, cmdMgr) || !cmdMgr) continue;
+
+        uintptr_t localPlayer = 0, camMan = 0;
+        readMem(bgm + OFF_BGM_PLAYER, localPlayer);
+        readMem(bgm + OFF_BGM_CAMERA_MAN, camMan);
+        if (!localPlayer || !camMan) continue;
+
+        if (!loggedActive) {
+            loggedActive = true;
+            sendBridgeLine("LOG:[ExtReader] Level + LocalPlayer active (safe mode)");
+        }
+
+        applyMultipleDamage(localPlayer);
+
+        if (!cfgBool("ESP_OVERLAY", true)) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+
+        Vec3 camPos{};
+        Quat camRot{};
+        float camFov = 50.0f;
+        readMem(camMan + OFF_CAM_POS, camPos);
+        readMem(camMan + OFF_CAM_ROT, camRot);
+        readMem(camMan + OFF_CAM_FOV, camFov);
+
+        uintptr_t localMov = 0;
+        Vec3 myPos{};
+        if (readMem(localPlayer + OFF_CMD_MOVEMENT, localMov) && localMov) {
+            readMem(localMov + OFF_MOV_PREV_POS, myPos);
+        }
+
+        uintptr_t enemyList = 0, items = 0;
+        int32_t size = 0;
+        if (!readMem(cmdMgr + OFF_CMGR_ENEMY_LIST, enemyList) || !enemyList) continue;
+        if (!readMem(enemyList + 0x10, items) || !items) continue;
+        if (!readMem(enemyList + 0x18, size) || size <= 0 || size > 64) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+
+        float maxDist = cfgFloat("ESP_MAX_DISTANCE", 150.0f);
+        float aspect = 2400.0f / 1080.0f;
+
+        std::string out = "ESP:[";
+        bool first = true;
+        char item[200];
+        for (int32_t i = 0; i < size; i++) {
+            uintptr_t ent = 0;
+            if (!readMem(items + 0x20 + static_cast<uintptr_t>(i) * 8, ent) || !ent) continue;
+
+            uintptr_t battle = 0;
+            int32_t hp = 0;
+            if (readMem(ent + OFF_CMD_BATTLE, battle) && battle) {
+                if (readMem(battle + OFF_BATTLE_HP, hp) && hp <= 0) continue;
+            }
+
+            uintptr_t mov = 0;
+            Vec3 feet{};
+            if (!readMem(ent + OFF_CMD_MOVEMENT, mov) || !mov) continue;
+            if (!readMem(mov + OFF_MOV_PREV_POS, feet)) continue;
+
+            float dx = feet.x - myPos.x;
+            float dy = feet.y - myPos.y;
+            float dz = feet.z - myPos.z;
+            float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+            if (dist > maxDist || dist < 0.2f) continue;
+
+            float fx = 0, fy = 0, hx = 0, hy = 0;
+            Vec3 head{feet.x, feet.y + 1.85f, feet.z};
+            if (!worldToScreen(feet, camPos, camRot, camFov, aspect, fx, fy)) continue;
+            if (!worldToScreen(head, camPos, camRot, camFov, aspect, hx, hy)) continue;
+
+            float boxH = fabsf(fy - hy);
+            if (boxH < 0.05f) boxH = 0.05f;
+            if (boxH > 0.30f) boxH = 0.30f;
+            float boxW = boxH * 0.55f;
+            float cy = (fy + hy) * 0.5f;
+
+            if (fx >= -0.1f && fx <= 1.1f && cy >= -0.1f && cy <= 1.1f) {
+                int n = snprintf(item, sizeof(item),
+                    "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"color\":\"#EF4444\",\"label\":\"HP %d [%dm]\"}",
+                    first ? "" : ",", fx, cy, boxW, boxH, hp, static_cast<int>(dist));
+                if (n > 0) out.append(item, n);
+                first = false;
+            }
+        }
+        out += "]";
+        sendBridgeLine(out);
+    }
+
+    return 0;
+}
