@@ -1,5 +1,7 @@
 #include <android/log.h>
 #include <arpa/inet.h>
+#include <dlfcn.h>
+#include <link.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -138,45 +140,58 @@ void* bridgeThread(void*) {
     return nullptr;
 }
 
-uintptr_t findLibBase(const char* name) {
-    FILE* fp = fopen("/proc/self/maps", "r");
-    if (!fp) return 0;
-    char line[512];
-    uintptr_t base = 0;
-    while (fgets(line, sizeof(line), fp)) {
-        if (strstr(line, name)) {
-            unsigned long start = 0;
-            if (sscanf(line, "%lx-", &start) == 1) {
-                base = static_cast<uintptr_t>(start);
-                break;
-            }
-        }
+struct LibMatch {
+    uintptr_t base;
+    char path[512];
+};
+
+int phdrCb(struct dl_phdr_info* info, size_t, void* data) {
+    if (!info->dlpi_name) return 0;
+    if (strstr(info->dlpi_name, "libil2cpp.so")) {
+        auto* out = reinterpret_cast<LibMatch*>(data);
+        out->base = static_cast<uintptr_t>(info->dlpi_addr);
+        snprintf(out->path, sizeof(out->path), "%s", info->dlpi_name);
+        return 1;
     }
-    fclose(fp);
-    return base;
+    return 0;
+}
+
+LibMatch findIl2Cpp() {
+    LibMatch m{0, {0}};
+    dl_iterate_phdr(phdrCb, &m);
+    return m;
 }
 
 #ifdef __aarch64__
-// ================= Guardians (com.valofe.guardians) ARM64 Offsets =================
-constexpr uintptr_t GD_CAMERA_GET_MAIN       = 0x508D884;
-constexpr uintptr_t GD_CAMERA_W2S            = 0x508CFD0;
-constexpr uintptr_t GD_SCREEN_GET_WIDTH      = 0x50A3E5C;
-constexpr uintptr_t GD_SCREEN_GET_HEIGHT     = 0x50A3E84;
-constexpr uintptr_t GD_TRNS_GET_POSITION     = 0x5117E18;
+using FnDomainGet = void* (*)();
+using FnDomainAsm = void** (*)(void* domain, size_t* size);
+using FnAsmGetImg = void* (*)(void* asmObj);
+using FnImgGetName = const char* (*)(void* img);
+using FnClassFromName = void* (*)(void* img, const char* ns, const char* name);
+using FnMethodFromName = void* (*)(void* klass, const char* name, int argsCount);
+using FnResolveIcall = void* (*)(const char* name);
 
-constexpr uintptr_t GD_CMD_ON_UPDATE         = 0x27FB524;
-constexpr uintptr_t GD_CMD_IS_PLAYER         = 0x2801A54;
-constexpr uintptr_t GD_CMD_GET_TRANSFORM     = 0x282E69C;
-constexpr uintptr_t GD_CMD_STAT_OFF          = 0x70;
-constexpr uintptr_t GD_CMD_BATTLE_OFF        = 0x78;
-constexpr uintptr_t GD_CMD_TEAM_OFF          = 0x188;
-constexpr uintptr_t GD_STAT_FINAL_OFF        = 0x40;
+struct MethodInfoHead {
+    void* methodPointer;
+};
 
-constexpr uintptr_t GD_BATTLE_IS_DEATH       = 0x28355D4;
-constexpr uintptr_t GD_STAT_CALC_ATK_POWER   = 0x2855424;
-constexpr uintptr_t GD_STAT_CALC_FIX_DMG     = 0x285537C;
+void* g_fnCamMain = nullptr;
+void* g_fnW2S = nullptr;
+void* g_fnScrW = nullptr;
+void* g_fnScrH = nullptr;
+void* g_fnGetTrns = nullptr;
+void* g_fnGetPos = nullptr;
+void* g_fnCmdUpdate = nullptr;
+void* g_fnCmdIsPlayer = nullptr;
+void* g_fnBattleIsDead = nullptr;
+void* g_fnCalcAtk = nullptr;
+void* g_fnCalcFix = nullptr;
 
-uintptr_t g_il2cppBase = 0;
+constexpr uintptr_t GD_CMD_STAT_OFF = 0x70;
+constexpr uintptr_t GD_CMD_BATTLE_OFF = 0x78;
+constexpr uintptr_t GD_CMD_TEAM_OFF = 0x188;
+constexpr uintptr_t GD_STAT_FINAL_OFF = 0x40;
+
 void* g_localCmd = nullptr;
 void* g_localStatCalc = nullptr;
 bool g_loggedLocal = false;
@@ -193,6 +208,11 @@ using FnBoolSelf = bool (*)(void* self);
 void (*orig_CmdOnUpdate)(void* self, float deltaTime) = nullptr;
 float (*orig_CalcAtkPower)(void* self) = nullptr;
 float (*orig_CalcFixDmg)(void* self) = nullptr;
+
+bool isValidPtr(void* p) {
+    uintptr_t v = reinterpret_cast<uintptr_t>(p);
+    return v > 0x10000000ULL && v < 0x0000800000000000ULL;
+}
 
 float hook_CalcAtkPower(void* self) {
     float val = orig_CalcAtkPower ? orig_CalcAtkPower(self) : 0.0f;
@@ -221,16 +241,17 @@ uint64_t nowMs() {
 }
 
 Vec3 getCmdPos(void* cmd) {
-    auto fnTrns = reinterpret_cast<FnPtrPtr>(g_il2cppBase + GD_CMD_GET_TRANSFORM);
-    auto fnPos = reinterpret_cast<FnTrnsVec3>(g_il2cppBase + GD_TRNS_GET_POSITION);
+    if (!g_fnGetTrns || !g_fnGetPos) return {0, 0, 0};
+    auto fnTrns = reinterpret_cast<FnPtrPtr>(g_fnGetTrns);
+    auto fnPos = reinterpret_cast<FnTrnsVec3>(g_fnGetPos);
     void* trns = fnTrns(cmd);
-    if (!trns) return {0, 0, 0};
+    if (!isValidPtr(trns)) return {0, 0, 0};
     return fnPos(trns);
 }
 
 void hook_CmdOnUpdate(void* self, float deltaTime) {
     if (orig_CmdOnUpdate) orig_CmdOnUpdate(self, deltaTime);
-    if (!self || !g_il2cppBase) return;
+    if (!isValidPtr(self)) return;
 
     {
         std::lock_guard<std::mutex> lk(g_entMutex);
@@ -243,11 +264,11 @@ void hook_CmdOnUpdate(void* self, float deltaTime) {
         }
     }
 
-    auto fnIsPlayer = reinterpret_cast<FnBoolSelf>(g_il2cppBase + GD_CMD_IS_PLAYER);
-    if (fnIsPlayer(self)) {
+    auto fnIsPlayer = reinterpret_cast<FnBoolSelf>(g_fnCmdIsPlayer);
+    if (fnIsPlayer && fnIsPlayer(self)) {
         g_localCmd = self;
         void* stat = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(self) + GD_CMD_STAT_OFF);
-        if (stat) {
+        if (isValidPtr(stat)) {
             g_localStatCalc = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(stat) + GD_STAT_FINAL_OFF);
         }
         if (!g_loggedLocal) {
@@ -267,14 +288,15 @@ void hook_CmdOnUpdate(void* self, float deltaTime) {
         return;
     }
 
-    auto fnCamMain = reinterpret_cast<FnStaticPtr>(g_il2cppBase + GD_CAMERA_GET_MAIN);
-    auto fnW2S = reinterpret_cast<FnWorldToScreen>(g_il2cppBase + GD_CAMERA_W2S);
-    auto fnScrW = reinterpret_cast<FnScreenInt>(g_il2cppBase + GD_SCREEN_GET_WIDTH);
-    auto fnScrH = reinterpret_cast<FnScreenInt>(g_il2cppBase + GD_SCREEN_GET_HEIGHT);
-    auto fnIsDead = reinterpret_cast<FnBoolSelf>(g_il2cppBase + GD_BATTLE_IS_DEATH);
+    auto fnCamMain = reinterpret_cast<FnStaticPtr>(g_fnCamMain);
+    auto fnW2S = reinterpret_cast<FnWorldToScreen>(g_fnW2S);
+    auto fnScrW = reinterpret_cast<FnScreenInt>(g_fnScrW);
+    auto fnScrH = reinterpret_cast<FnScreenInt>(g_fnScrH);
+    auto fnIsDead = reinterpret_cast<FnBoolSelf>(g_fnBattleIsDead);
+    if (!fnCamMain || !fnW2S || !fnScrW || !fnScrH) return;
 
     void* cam = fnCamMain();
-    if (!cam) return;
+    if (!isValidPtr(cam)) return;
     int sw = fnScrW();
     int sh = fnScrH();
     if (sw <= 0 || sh <= 0) return;
@@ -293,12 +315,12 @@ void hook_CmdOnUpdate(void* self, float deltaTime) {
     bool first = true;
     char item[200];
     for (void* ent : snap) {
-        if (!ent || ent == g_localCmd) continue;
+        if (!isValidPtr(ent) || ent == g_localCmd) continue;
         int32_t team = *reinterpret_cast<int32_t*>(reinterpret_cast<uintptr_t>(ent) + GD_CMD_TEAM_OFF);
         if (team == myTeam) continue;
 
         void* battle = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(ent) + GD_CMD_BATTLE_OFF);
-        if (battle && fnIsDead(battle)) continue;
+        if (isValidPtr(battle) && fnIsDead && fnIsDead(battle)) continue;
 
         Vec3 feet = getCmdPos(ent);
         float dx = feet.x - myPos.x;
@@ -335,33 +357,95 @@ void hook_CmdOnUpdate(void* self, float deltaTime) {
     sendBridgeLine(out);
 }
 
-void installGuardiansHooks(uintptr_t base) {
-    g_il2cppBase = base;
-    DobbyHook(reinterpret_cast<void*>(base + GD_CMD_ON_UPDATE),
-              reinterpret_cast<void*>(hook_CmdOnUpdate),
-              reinterpret_cast<void**>(&orig_CmdOnUpdate));
-    DobbyHook(reinterpret_cast<void*>(base + GD_STAT_CALC_ATK_POWER),
-              reinterpret_cast<void*>(hook_CalcAtkPower),
-              reinterpret_cast<void**>(&orig_CalcAtkPower));
-    DobbyHook(reinterpret_cast<void*>(base + GD_STAT_CALC_FIX_DMG),
-              reinterpret_cast<void*>(hook_CalcFixDmg),
-              reinterpret_cast<void**>(&orig_CalcFixDmg));
-    sendBridgeLine("LOG:[Guardians] Hooks installed on libil2cpp.so");
-    LOGI("Guardians hooks installed at base=0x%lx", static_cast<unsigned long>(base));
+void* resolveMethodPtr(FnClassFromName fnClass, FnMethodFromName fnMethod, void* img, const char* ns, const char* cls, const char* m, int argc) {
+    if (!img || !fnClass || !fnMethod) return nullptr;
+    void* k = fnClass(img, ns, cls);
+    if (!k) return nullptr;
+    auto* mi = reinterpret_cast<MethodInfoHead*>(fnMethod(k, m, argc));
+    return mi ? mi->methodPointer : nullptr;
+}
+
+void installGuardiansHooks(const LibMatch& lib) {
+    void* h = dlopen(lib.path, RTLD_NOLOAD);
+    if (!h) h = dlopen("libil2cpp.so", RTLD_NOLOAD);
+
+    auto fnDomainGet = h ? reinterpret_cast<FnDomainGet>(dlsym(h, "il2cpp_domain_get")) : nullptr;
+    auto fnDomainAsm = h ? reinterpret_cast<FnDomainAsm>(dlsym(h, "il2cpp_domain_get_assemblies")) : nullptr;
+    auto fnAsmImg = h ? reinterpret_cast<FnAsmGetImg>(dlsym(h, "il2cpp_assembly_get_image")) : nullptr;
+    auto fnImgName = h ? reinterpret_cast<FnImgGetName>(dlsym(h, "il2cpp_image_get_name")) : nullptr;
+    auto fnClass = h ? reinterpret_cast<FnClassFromName>(dlsym(h, "il2cpp_class_from_name")) : nullptr;
+    auto fnMethod = h ? reinterpret_cast<FnMethodFromName>(dlsym(h, "il2cpp_class_get_method_from_name")) : nullptr;
+
+    void* imgCSharp = nullptr;
+    void* imgCore = nullptr;
+    if (fnDomainGet && fnDomainAsm && fnAsmImg && fnImgName) {
+        void* dom = fnDomainGet();
+        size_t count = 0;
+        void** asms = dom ? fnDomainAsm(dom, &count) : nullptr;
+        for (size_t i = 0; i < count; i++) {
+            void* img = fnAsmImg(asms[i]);
+            const char* name = img ? fnImgName(img) : nullptr;
+            if (!name) continue;
+            if (strcmp(name, "Assembly-CSharp.dll") == 0) imgCSharp = img;
+            else if (strcmp(name, "UnityEngine.CoreModule.dll") == 0) imgCore = img;
+        }
+    }
+
+    uintptr_t base = lib.base;
+    g_fnCamMain = resolveMethodPtr(fnClass, fnMethod, imgCore, "UnityEngine", "Camera", "get_main", 0);
+    g_fnW2S = resolveMethodPtr(fnClass, fnMethod, imgCore, "UnityEngine", "Camera", "WorldToScreenPoint", 1);
+    g_fnScrW = resolveMethodPtr(fnClass, fnMethod, imgCore, "UnityEngine", "Screen", "get_width", 0);
+    g_fnScrH = resolveMethodPtr(fnClass, fnMethod, imgCore, "UnityEngine", "Screen", "get_height", 0);
+    g_fnGetTrns = resolveMethodPtr(fnClass, fnMethod, imgCore, "UnityEngine", "Component", "get_transform", 0);
+    g_fnGetPos = resolveMethodPtr(fnClass, fnMethod, imgCore, "UnityEngine", "Transform", "get_position", 0);
+
+    g_fnCmdUpdate = resolveMethodPtr(fnClass, fnMethod, imgCSharp, "", "Commander", "OnUpdate", 1);
+    g_fnCmdIsPlayer = resolveMethodPtr(fnClass, fnMethod, imgCSharp, "", "Commander", "IsPlayer", 0);
+    g_fnBattleIsDead = resolveMethodPtr(fnClass, fnMethod, imgCSharp, "", "CharacterBattle", "get_IsDeathState", 0);
+    g_fnCalcAtk = resolveMethodPtr(fnClass, fnMethod, imgCSharp, "", "StatCalculator", "get_CalculateAttackPower", 0);
+    g_fnCalcFix = resolveMethodPtr(fnClass, fnMethod, imgCSharp, "", "StatCalculator", "get_CalculateFixDamage", 0);
+
+    if (!g_fnCamMain) g_fnCamMain = reinterpret_cast<void*>(base + 0x508D884);
+    if (!g_fnW2S) g_fnW2S = reinterpret_cast<void*>(base + 0x508CFD0);
+    if (!g_fnScrW) g_fnScrW = reinterpret_cast<void*>(base + 0x50A3E5C);
+    if (!g_fnScrH) g_fnScrH = reinterpret_cast<void*>(base + 0x50A3E84);
+    if (!g_fnGetTrns) g_fnGetTrns = reinterpret_cast<void*>(base + 0x5101150);
+    if (!g_fnGetPos) g_fnGetPos = reinterpret_cast<void*>(base + 0x5117E18);
+    if (!g_fnCmdUpdate) g_fnCmdUpdate = reinterpret_cast<void*>(base + 0x27FB524);
+    if (!g_fnCmdIsPlayer) g_fnCmdIsPlayer = reinterpret_cast<void*>(base + 0x2801A54);
+    if (!g_fnBattleIsDead) g_fnBattleIsDead = reinterpret_cast<void*>(base + 0x28355D4);
+    if (!g_fnCalcAtk) g_fnCalcAtk = reinterpret_cast<void*>(base + 0x2855424);
+    if (!g_fnCalcFix) g_fnCalcFix = reinterpret_cast<void*>(base + 0x285537C);
+
+    char msg[192];
+    snprintf(msg, sizeof(msg), "LOG:[Guardians] imgCSharp=%d base=0x%lx OnUpdate=%p",
+             imgCSharp ? 1 : 0, static_cast<unsigned long>(base), g_fnCmdUpdate);
+    sendBridgeLine(msg);
+
+    if (g_fnCmdUpdate) {
+        DobbyHook(g_fnCmdUpdate, reinterpret_cast<void*>(hook_CmdOnUpdate), reinterpret_cast<void**>(&orig_CmdOnUpdate));
+    }
+    if (g_fnCalcAtk) {
+        DobbyHook(g_fnCalcAtk, reinterpret_cast<void*>(hook_CalcAtkPower), reinterpret_cast<void**>(&orig_CalcAtkPower));
+    }
+    if (g_fnCalcFix) {
+        DobbyHook(g_fnCalcFix, reinterpret_cast<void*>(hook_CalcFixDmg), reinterpret_cast<void**>(&orig_CalcFixDmg));
+    }
+    sendBridgeLine("LOG:[Guardians] Hooks v2 installed");
 }
 #endif
 
 void* initThread(void*) {
 #ifdef __aarch64__
-    uintptr_t base = 0;
+    LibMatch lib{0, {0}};
     for (int i = 0; i < 60; i++) {
-        base = findLibBase("libil2cpp.so");
-        if (base != 0) break;
+        lib = findIl2Cpp();
+        if (lib.base != 0) break;
         usleep(250000);
     }
-    if (base != 0) {
+    if (lib.base != 0) {
         sleep(2);
-        installGuardiansHooks(base);
+        installGuardiansHooks(lib);
     } else {
         sendBridgeLine("LOG:[Guardians] libil2cpp.so not found");
     }
