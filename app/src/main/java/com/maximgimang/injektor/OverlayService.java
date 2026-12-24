@@ -810,6 +810,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("EVADE_BOOST", "true");
                 jsConfigMap.put("HP_REGEN_BOOST", "true");
                 jsConfigMap.put("UNLI_GUARDIAN", "true");
+                jsConfigMap.put("LUCK_DROP_BOOST", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
