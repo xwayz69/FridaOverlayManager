@@ -797,6 +797,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("ESP_PLAYER", "true");
                 jsConfigMap.put("ESP_MAX_DISTANCE", "150.0");
                 jsConfigMap.put("NO_CD", "true");
+                jsConfigMap.put("NO_DAMAGE", "true");
                 jsConfigMap.put("MULTIPLE_DMG", "true");
                 jsConfigMap.put("DAMAGE_MULT", "5.0");
             } else {

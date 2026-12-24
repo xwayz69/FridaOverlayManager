@@ -38,17 +38,18 @@ constexpr uintptr_t OFF_CAM_ROT                  = 0x54;
 constexpr uintptr_t OFF_CAM_FOV                  = 0x64;
 
 // MKCommanderManager fields
-constexpr uintptr_t OFF_CMGR_ALL_LIST            = 0x20;
+constexpr uintptr_t OFF_CMGR_OUR_LIST            = 0x28;
 constexpr uintptr_t OFF_CMGR_ENEMY_LIST          = 0x30;
+constexpr uintptr_t OFF_CMGR_NEUTRAL_LIST        = 0x38;
 
 // Commander / CharacterMovement / CharacterBattle / CharacterStat / Skill fields
 constexpr uintptr_t OFF_CMD_STAT                 = 0x70;
 constexpr uintptr_t OFF_CMD_BATTLE               = 0x78;
 constexpr uintptr_t OFF_CMD_MOVEMENT             = 0x80;
-constexpr uintptr_t OFF_CMD_TEAM                 = 0x188;
 constexpr uintptr_t OFF_MOV_PREV_POS             = 0x3C;
 constexpr uintptr_t OFF_BATTLE_HP                = 0x20;
 constexpr uintptr_t OFF_BATTLE_SKILLS            = 0x48;
+constexpr uintptr_t OFF_BATTLE_USING_SKILLS      = 0x58;
 constexpr uintptr_t OFF_SKILL_REMAIN_COOL        = 0x2C;
 constexpr uintptr_t OFF_SKILL_REMAIN_INPUT_COOL  = 0x30;
 constexpr uintptr_t OFF_SKILL_REMAIN_ACTIVE_COOL = 0x34;
@@ -230,7 +231,7 @@ uintptr_t g_lastStatCalc = 0;
 std::unordered_map<uint64_t, float> g_baseStatValues;
 bool g_loggedDmg = false;
 
-int boostStatDic(uintptr_t statDic, uint64_t tag, bool enabled, float mult) {
+int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool noDmgOn) {
     if (!statDic) return 0;
     uintptr_t entries = 0;
     int32_t count = 0;
@@ -248,7 +249,20 @@ int boostStatDic(uintptr_t statDic, uint64_t tag, bool enabled, float mult) {
                 g_baseStatValues[mapKey] = e.value;
             }
             float baseVal = g_baseStatValues[mapKey];
-            float targetVal = enabled ? (baseVal * mult) : baseVal;
+            float targetVal = dmgOn ? (baseVal * mult) : baseVal;
+            if (fabsf(e.value - targetVal) > 0.01f) {
+                if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
+            }
+        } else if (e.key == 21 || e.key == 22 || e.key == 153) {
+            uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
+            if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
+                g_baseStatValues[mapKey] = e.value;
+            }
+            float baseVal = g_baseStatValues[mapKey];
+            float targetVal = baseVal;
+            if (noDmgOn) {
+                targetVal = (e.key == 153) ? 0.0f : (e.key == 21 ? 999999.0f : 999.0f);
+            }
             if (fabsf(e.value - targetVal) > 0.01f) {
                 if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
             }
@@ -257,8 +271,9 @@ int boostStatDic(uintptr_t statDic, uint64_t tag, bool enabled, float mult) {
     return wrote;
 }
 
-void applyMultipleDamage(uintptr_t localPlayer) {
-    bool enabled = cfgBool("MULTIPLE_DMG", false);
+void applyStatsMod(uintptr_t localPlayer) {
+    bool dmgOn = cfgBool("MULTIPLE_DMG", false);
+    bool noDmgOn = cfgBool("NO_DAMAGE", false);
     float mult = cfgFloat("DAMAGE_MULT", 5.0f);
     if (mult < 1.0f) mult = 1.0f;
     if (mult > 100.0f) mult = 100.0f;
@@ -274,25 +289,22 @@ void applyMultipleDamage(uintptr_t localPlayer) {
         g_baseStatValues.clear();
     }
 
-    int w1 = boostStatDic(statDic, 1, enabled, mult);
-    int w2 = boostStatDic(baseDic, 2, enabled, mult);
+    int w1 = editStatDic(statDic, 1, dmgOn, mult, noDmgOn);
+    int w2 = editStatDic(baseDic, 2, dmgOn, mult, noDmgOn);
     if (!g_loggedDmg && (w1 > 0 || w2 > 0)) {
         g_loggedDmg = true;
         char b[96];
-        snprintf(b, sizeof(b), "LOG:[ExtReader] DMG boosted (final=%d base=%d)", w1, w2);
+        snprintf(b, sizeof(b), "LOG:[ExtReader] Stats updated (final=%d base=%d)", w1, w2);
         sendBridgeLine(b);
     }
 }
 
-void applyNoCooldown(uintptr_t localPlayer) {
-    if (!cfgBool("NO_CD", false)) return;
-    uintptr_t battle = 0, skills = 0, items = 0;
+void clearSkillListCd(uintptr_t listPtr) {
+    if (!listPtr) return;
+    uintptr_t items = 0;
     int32_t size = 0;
-    if (!readMem(localPlayer + OFF_CMD_BATTLE, battle) || !battle) return;
-    if (!readMem(battle + OFF_BATTLE_SKILLS, skills) || !skills) return;
-    if (!readMem(skills + 0x10, items) || !items) return;
-    if (!readMem(skills + 0x18, size) || size <= 0 || size > 32) return;
-
+    if (!readMem(listPtr + 0x10, items) || !items) return;
+    if (!readMem(listPtr + 0x18, size) || size <= 0 || size > 32) return;
     float zero = 0.0f;
     for (int32_t i = 0; i < size; i++) {
         uintptr_t skill = 0;
@@ -310,7 +322,24 @@ void applyNoCooldown(uintptr_t localPlayer) {
     }
 }
 
-void collectContainer(uintptr_t listPtr, std::vector<uintptr_t>& out, std::unordered_set<uintptr_t>& seen) {
+void applyNoCooldown(uintptr_t localPlayer) {
+    if (!cfgBool("NO_CD", false)) return;
+    uintptr_t battle = 0, skills = 0, usingSkills = 0;
+    if (!readMem(localPlayer + OFF_CMD_BATTLE, battle) || !battle) return;
+    readMem(battle + OFF_BATTLE_SKILLS, skills);
+    readMem(battle + OFF_BATTLE_USING_SKILLS, usingSkills);
+    clearSkillListCd(skills);
+    clearSkillListCd(usingSkills);
+}
+
+enum TargetKind { KIND_ENEMY = 0, KIND_NEUTRAL = 1, KIND_PLAYER = 2 };
+
+struct EspTarget {
+    uintptr_t ptr;
+    TargetKind kind;
+};
+
+void collectContainer(uintptr_t listPtr, TargetKind kind, std::vector<EspTarget>& out, std::unordered_set<uintptr_t>& seen) {
     if (!listPtr) return;
     uintptr_t items = 0;
     int32_t size = 0;
@@ -319,7 +348,7 @@ void collectContainer(uintptr_t listPtr, std::vector<uintptr_t>& out, std::unord
     for (int32_t i = 0; i < size; i++) {
         uintptr_t ent = 0;
         if (readMem(items + 0x20 + static_cast<uintptr_t>(i) * 8, ent) && ent) {
-            if (seen.insert(ent).second) out.push_back(ent);
+            if (seen.insert(ent).second) out.push_back({ent, kind});
         }
     }
 }
@@ -385,7 +414,7 @@ int main(int argc, char** argv) {
             sendBridgeLine("LOG:[ExtReader] Level + LocalPlayer active (safe mode)");
         }
 
-        applyMultipleDamage(localPlayer);
+        applyStatsMod(localPlayer);
         applyNoCooldown(localPlayer);
 
         if (!cfgBool("ESP_OVERLAY", true)) {
@@ -405,17 +434,17 @@ int main(int argc, char** argv) {
         if (readMem(localPlayer + OFF_CMD_MOVEMENT, localMov) && localMov) {
             readMem(localMov + OFF_MOV_PREV_POS, myPos);
         }
-        int32_t myTeam = 0;
-        readMem(localPlayer + OFF_CMD_TEAM, myTeam);
 
-        std::vector<uintptr_t> targets;
+        std::vector<EspTarget> targets;
         std::unordered_set<uintptr_t> seen;
-        uintptr_t enemyList = 0, allList = 0;
+        uintptr_t enemyList = 0, neutralList = 0, ourList = 0;
         readMem(cmdMgr + OFF_CMGR_ENEMY_LIST, enemyList);
-        collectContainer(enemyList, targets, seen);
+        collectContainer(enemyList, KIND_ENEMY, targets, seen);
+        readMem(cmdMgr + OFF_CMGR_NEUTRAL_LIST, neutralList);
+        collectContainer(neutralList, KIND_NEUTRAL, targets, seen);
         if (cfgBool("ESP_PLAYER", true)) {
-            readMem(cmdMgr + OFF_CMGR_ALL_LIST, allList);
-            collectContainer(allList, targets, seen);
+            readMem(cmdMgr + OFF_CMGR_OUR_LIST, ourList);
+            collectContainer(ourList, KIND_PLAYER, targets, seen);
         }
 
         if (targets.empty()) {
@@ -429,7 +458,8 @@ int main(int argc, char** argv) {
         std::string out = "ESP:[";
         bool first = true;
         char item[200];
-        for (uintptr_t ent : targets) {
+        for (const EspTarget& t : targets) {
+            uintptr_t ent = t.ptr;
             if (ent == localPlayer) continue;
 
             uintptr_t battle = 0;
@@ -437,10 +467,6 @@ int main(int argc, char** argv) {
             if (readMem(ent + OFF_CMD_BATTLE, battle) && battle) {
                 if (readMem(battle + OFF_BATTLE_HP, hp) && hp <= 0) continue;
             }
-
-            int32_t team = 0;
-            readMem(ent + OFF_CMD_TEAM, team);
-            bool isAllyOrOtherPlayer = (team == myTeam);
 
             uintptr_t mov = 0;
             Vec3 feet{};
@@ -465,8 +491,8 @@ int main(int argc, char** argv) {
             float cy = (fy + hy) * 0.5f;
 
             if (fx >= -0.1f && fx <= 1.1f && cy >= -0.1f && cy <= 1.1f) {
-                const char* col = isAllyOrOtherPlayer ? "#38BDF8" : "#EF4444";
-                const char* tag = isAllyOrOtherPlayer ? "Player" : "HP";
+                const char* col = (t.kind == KIND_PLAYER) ? "#38BDF8" : ((t.kind == KIND_NEUTRAL) ? "#F97316" : "#EF4444");
+                const char* tag = (t.kind == KIND_PLAYER) ? "Player" : ((t.kind == KIND_NEUTRAL) ? "Mob" : "Enemy");
                 int n = snprintf(item, sizeof(item),
                     "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"color\":\"%s\",\"label\":\"%s %d [%dm]\"}",
                     first ? "" : ",", fx, cy, boxW, boxH, col, tag, hp, static_cast<int>(dist));
