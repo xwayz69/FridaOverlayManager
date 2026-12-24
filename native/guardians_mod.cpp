@@ -266,6 +266,12 @@ std::unordered_map<uint64_t, float> g_baseStatValues;
 bool g_loggedDmg = false;
 bool g_loggedAtkSpd = false;
 bool g_loggedMoveSpdStat = false;
+bool g_loggedDmgStat = false;
+bool g_loggedNoDmgStat = false;
+bool g_loggedEvadeStat = false;
+bool g_loggedHpRegenStat = false;
+bool g_loggedBattleInv = false;
+bool g_loggedBattleEvade = false;
 
 uintptr_t g_lastMov = 0;
 float g_baseRunSpeed = 0.0f;
@@ -341,6 +347,14 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
             if (fabsf(e.value - targetVal) > 0.01f) {
                 if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
             }
+            if (dmgOn && !g_loggedDmgStat && (e.key == 11 || e.key == 12)) {
+                g_loggedDmgStat = true;
+                float rb = 0.0f;
+                readMem(entryAddr + 0x0C, rb);
+                char b[112];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] Dmg(%d) %.1f->%.1f (rb=%.1f)", e.key, baseVal, targetVal, rb);
+                sendBridgeLine(b);
+            }
         } else if (e.key == 191 || e.key == 192 || e.key == 224) {
             uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
             if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
@@ -351,6 +365,14 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
             if (fabsf(e.value - targetVal) > 0.01f) {
                 if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
             }
+            if (evadeOn && !g_loggedEvadeStat) {
+                g_loggedEvadeStat = true;
+                float rb = 0.0f;
+                readMem(entryAddr + 0x0C, rb);
+                char b[112];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] Evade(%d) %.2f->%.2f (rb=%.2f)", e.key, baseVal, targetVal, rb);
+                sendBridgeLine(b);
+            }
         } else if (e.key == 142) {
             uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
             if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
@@ -360,6 +382,14 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
             float targetVal = hpRegenOn ? ((baseVal > 0.01f) ? (baseVal * 10.0f) : 10.0f) : baseVal;
             if (fabsf(e.value - targetVal) > 0.01f) {
                 if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
+            }
+            if (hpRegenOn && !g_loggedHpRegenStat) {
+                g_loggedHpRegenStat = true;
+                float rb = 0.0f;
+                readMem(entryAddr + 0x0C, rb);
+                char b[112];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] HpRegen(142) %.2f->%.2f (rb=%.2f)", baseVal, targetVal, rb);
+                sendBridgeLine(b);
             }
         } else if (e.key == 21 || e.key == 22 || e.key == 153) {
             uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
@@ -373,6 +403,14 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
             }
             if (fabsf(e.value - targetVal) > 0.01f) {
                 if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
+            }
+            if (noDmgOn && !g_loggedNoDmgStat && (e.key == 21 || e.key == 153)) {
+                g_loggedNoDmgStat = true;
+                float rb = 0.0f;
+                readMem(entryAddr + 0x0C, rb);
+                char b[112];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] NoDmg(%d) %.1f->%.1f (rb=%.1f)", e.key, baseVal, targetVal, rb);
+                sendBridgeLine(b);
             }
         } else if (e.key == 107) {
             uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
@@ -454,6 +492,43 @@ void applyStatsMod(uintptr_t localPlayer) {
         float targetMotion = atkSpdOn ? atkSpdMult : 1.0f;
         if (fabsf(motionSpd - targetMotion) > 0.02f) {
             writeMem(localPlayer + 0x150, targetMotion);
+        }
+    }
+
+    uintptr_t battle = 0;
+    if (readMem(localPlayer + OFF_CMD_BATTLE, battle) && battle) {
+        if (noDmgOn) {
+            uint8_t inv = 0;
+            if (readMem(battle + 0xF2, inv) && inv != 1) {
+                uint8_t one = 1;
+                writeMem(battle + 0xF1, one);
+                writeMem(battle + 0xF2, one);
+                writeMem(battle + 0x112, one);
+                writeMem(battle + 0x113, one);
+            }
+            if (!g_loggedBattleInv) {
+                g_loggedBattleInv = true;
+                uint8_t rb = 0;
+                readMem(battle + 0xF2, rb);
+                char b[96];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] Battle Invincible=1 (rb=%u)", rb);
+                sendBridgeLine(b);
+            }
+        }
+        if (evadeOn) {
+            float evadePt = 0.0f;
+            if (readMem(battle + 0x3C, evadePt) && evadePt < 100.0f) {
+                float fullEvade = 999.0f;
+                writeMem(battle + 0x3C, fullEvade);
+            }
+            if (!g_loggedBattleEvade) {
+                g_loggedBattleEvade = true;
+                float rb = 0.0f;
+                readMem(battle + 0x3C, rb);
+                char b[96];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] Battle EvadePt=%.1f", rb);
+                sendBridgeLine(b);
+            }
         }
     }
 
