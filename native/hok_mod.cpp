@@ -245,6 +245,8 @@ int main(int argc, char** argv) {
 
     bool loggedRoot = false;
     bool loggedMatch = false;
+    bool loggedZoom = false;
+    bool loggedMaphack = false;
     uint32_t ticks = 0;
     uint32_t matchTicks = 0;
 
@@ -292,9 +294,11 @@ int main(int argc, char** argv) {
         } else {
             matchTicks = 0;
             loggedMatch = false;
+            loggedZoom = false;
+            loggedMaphack = false;
         }
 
-        // Wait ~3s after match start so intro camera fly-in finishes before writing memory
+        // 1) Camera Zoom at ~3s after match start
         if (matchTicks > 90 && camSys) {
             uintptr_t mobaCam = 0;
             if (readMem(camSys + OFF_CAMSYS_MOBA_CAM, mobaCam) && mobaCam) {
@@ -304,6 +308,12 @@ int main(int argc, char** argv) {
                 float targetAdd = (zoomRate - 1.0f) * 8.0f;
                 float curAdd = 0.0f;
                 if (readMem(mobaCam + OFF_MOBACAM_ADD_ZOOM, curAdd) && fabsf(curAdd - targetAdd) > 0.05f) {
+                    if (!loggedZoom) {
+                        loggedZoom = true;
+                        char zb[96];
+                        snprintf(zb, sizeof(zb), "LOG:[ExtReader] Zoom write cur=%.2f -> %.2f", curAdd, targetAdd);
+                        sendBridgeLine(zb);
+                    }
                     writeMem(mobaCam + OFF_MOBACAM_ADD_ZOOM, targetAdd);
                     uint8_t dirty = 1;
                     writeMem(mobaCam + OFF_MOBACAM_DIRTY, dirty);
@@ -311,9 +321,8 @@ int main(int argc, char** argv) {
             }
         }
 
-        // Maphack: force visibility on synced enemy hero ActorLinkers
-        if (cfgBool("MAPHACK", true) && matchTicks > 90) {
-            // Auto-detect PoolObjHandle._handleObj offset (0x20 for 0x18 array header, 0x28 for 0x20 header)
+        // 2) Maphack at ~5s after match start (only _logicVisible & _meshVisible)
+        if (cfgBool("MAPHACK", true) && matchTicks > 150) {
             uintptr_t elemBase = 0x20;
             uintptr_t testA = 0, testB = 0;
             int32_t cA = 0, cB = 0;
@@ -325,10 +334,10 @@ int main(int argc, char** argv) {
                 elemBase = 0x28;
             }
 
-            if (!loggedMatch) {
-                loggedMatch = true;
+            if (!loggedMaphack) {
+                loggedMaphack = true;
                 char b[160];
-                snprintf(b, sizeof(b), "LOG:[ExtReader] Match active camp=%d heroes=%d off=0x%lx a0=0x%lx",
+                snprintf(b, sizeof(b), "LOG:[ExtReader] Maphack start camp=%d heroes=%d off=0x%lx a0=0x%lx",
                          hostCamp, count, static_cast<unsigned long>(elemBase),
                          static_cast<unsigned long>(elemBase == 0x20 ? testA : testB));
                 sendBridgeLine(b);
@@ -341,15 +350,12 @@ int main(int argc, char** argv) {
                 int32_t camp = 0;
                 if (!readMem(actor + OFF_ACTOR_CAMP, camp) || (camp != 1 && camp != 2) || camp == hostCamp) continue;
 
-                uint8_t lv = 0, mv = 0, av = 0;
+                uint8_t lv = 0, mv = 0;
                 if (readMem(actor + OFF_ACTOR_LOGIC_VIS, lv) && lv == 0) {
                     writeMem(actor + OFF_ACTOR_LOGIC_VIS, one);
                 }
                 if (readMem(actor + OFF_ACTOR_MESH_VIS, mv) && mv == 0) {
                     writeMem(actor + OFF_ACTOR_MESH_VIS, one);
-                }
-                if (readMem(actor + OFF_ACTOR_AGE_VIS, av) && av == 0) {
-                    writeMem(actor + OFF_ACTOR_AGE_VIS, one);
                 }
             }
         }
