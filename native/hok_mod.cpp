@@ -89,9 +89,9 @@ uintptr_t findLibIl2cppBase(int pid) {
 
 uintptr_t readSingleton(uintptr_t il2cppBase, uintptr_t slotRva, uintptr_t* outSlot = nullptr, uintptr_t* outKlass = nullptr, uintptr_t* outSf = nullptr) {
     uintptr_t p0 = 0;
-    if (!readMem(il2cppBase + slotRva, p0) || !p0) return 0;
+    if (!readMem(il2cppBase + slotRva, p0) || !p0 || p0 < 0x100000000ULL) return 0;
     if (outSlot) *outSlot = p0;
-    // Path A: p0 is MethodInfo* -> klass at +0x20 (Unity 2021.2+) or +0x18 -> static_fields at +0xB8
+    // p0 is MethodInfo* -> klass at +0x20 (Unity 2021.2+) or +0x18 -> static_fields at +0xB8
     for (uintptr_t kOff : {uintptr_t(0x20), uintptr_t(0x18)}) {
         uintptr_t klass = 0;
         if (readMem(p0 + kOff, klass) && klass) {
@@ -104,16 +104,6 @@ uintptr_t readSingleton(uintptr_t il2cppBase, uintptr_t slotRva, uintptr_t* outS
                     return inst;
                 }
             }
-        }
-    }
-    // Path B: p0 is already Il2CppClass* -> static_fields at +0xB8
-    uintptr_t sfB = 0;
-    if (readMem(p0 + OFF_IL2CPP_STATIC, sfB) && sfB) {
-        uintptr_t instB = 0;
-        if (readMem(sfB, instB) && instB) {
-            if (outKlass) *outKlass = p0;
-            if (outSf) *outSf = sfB;
-            return instB;
         }
     }
     return 0;
@@ -296,8 +286,8 @@ int main(int argc, char** argv) {
             sendBridgeLine(b);
         }
 
-        // Camera Zoom via Moba_Camera._additionZoomAmount
-        if (camSys) {
+        // Camera Zoom via Moba_Camera._additionZoomAmount (only inside active match)
+        if (camSys && hostCamp != 0 && count > 0 && count <= 20) {
             uintptr_t mobaCam = 0;
             if (readMem(camSys + OFF_CAMSYS_MOBA_CAM, mobaCam) && mobaCam) {
                 float zoomRate = cfgBool("CAM_ZOOM", true) ? cfgFloat("CAM_ZOOM_RATE", 1.5f) : 1.0f;
