@@ -27,6 +27,8 @@ constexpr uintptr_t OFF_IL2CPP_STATIC        = 0xB8;
 
 // BattleController fields
 constexpr uintptr_t OFF_BC_CAMERA            = 0x48;
+constexpr uintptr_t OFF_BC_CAMERA_ALT        = 0x60;
+constexpr uintptr_t OFF_BC_PLAYER_LIST       = 0x88;
 constexpr uintptr_t OFF_BC_PLAYER            = 0x90;
 
 // MonstersController fields
@@ -36,6 +38,7 @@ constexpr uintptr_t OFF_MC_LIST              = 0x20; // List<MonsterObject>
 constexpr uintptr_t OFF_BO_NET_X             = 0x24;
 constexpr uintptr_t OFF_BO_NET_Y             = 0x28;
 constexpr uintptr_t OFF_LO_ATTACK_DATA       = 0x100; // AttackStorageData
+constexpr uintptr_t OFF_PO_CAMERA            = 0x1F0; // Camera
 constexpr uintptr_t OFF_PO_WEAPON_DATA       = 0x2F0; // WeaponStorageData
 
 // WeaponStorageData fields
@@ -295,21 +298,37 @@ int main(int argc, char** argv) {
         uintptr_t player = 0, cam = 0, wpn = 0;
         if (bc) {
             readMem(bc + OFF_BC_PLAYER, player);
+            if (!player) {
+                uintptr_t pList = 0, pItems = 0;
+                int32_t pCnt = 0;
+                if (readMem(bc + OFF_BC_PLAYER_LIST, pList) && pList &&
+                    readMem(pList + 0x10, pItems) && pItems &&
+                    readMem(pList + 0x18, pCnt) && pCnt > 0) {
+                    readMem(pItems + 0x20, player);
+                }
+            }
             readMem(bc + OFF_BC_CAMERA, cam);
+            if (!cam) readMem(bc + OFF_BC_CAMERA_ALT, cam);
         }
         if (player) {
+            if (!cam) readMem(player + OFF_PO_CAMERA, cam);
             readMem(player + OFF_PO_WEAPON_DATA, wpn);
+        }
+
+        int32_t mcCntDbg = 0;
+        if (mc) {
+            uintptr_t lPtr = 0;
+            if (readMem(mc + OFF_MC_LIST, lPtr) && lPtr) readMem(lPtr + 0x18, mcCntDbg);
         }
 
         if (!loggedRoot || (!player && ticks % 150 == 0)) {
             loggedRoot = true;
-            char b[200];
+            char b[220];
             snprintf(b, sizeof(b),
-                "LOG:[ExtReader] base=0x%lx bc=0x%lx(k=0x%lx,sf=0x%lx) mc=0x%lx(k=0x%lx) needs=0x%lx p=0x%lx wpn=0x%lx",
-                static_cast<unsigned long>(il2cppBase),
-                static_cast<unsigned long>(bc), static_cast<unsigned long>(bcK), static_cast<unsigned long>(bcSf),
-                static_cast<unsigned long>(mc), static_cast<unsigned long>(mcK),
-                static_cast<unsigned long>(needs), static_cast<unsigned long>(player), static_cast<unsigned long>(wpn));
+                "LOG:[ExtReader] bc=0x%lx mc=0x%lx(cnt=%d) needs=0x%lx p=0x%lx cam=0x%lx wpn=0x%lx",
+                static_cast<unsigned long>(bc), static_cast<unsigned long>(mc), mcCntDbg,
+                static_cast<unsigned long>(needs), static_cast<unsigned long>(player),
+                static_cast<unsigned long>(cam), static_cast<unsigned long>(wpn));
             sendBridgeLine(b);
         }
 
