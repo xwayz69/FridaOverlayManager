@@ -41,6 +41,8 @@ constexpr uintptr_t OFF_ACTOR_CAMP      = 0x5C4;
 
 // CameraSystem & Moba_Camera fields
 constexpr uintptr_t OFF_CAMSYS_MOBA_CAM = 0x28;
+constexpr uintptr_t OFF_CAMSYS_MAIN_CAM = 0x58;
+constexpr uintptr_t OFF_MOBACAM_ORIG_FOV= 0x18;
 constexpr uintptr_t OFF_MOBACAM_ZOOM_AMT= 0xA0;
 constexpr uintptr_t OFF_MOBACAM_ADD_ZOOM= 0xA4;
 constexpr uintptr_t OFF_MOBACAM_DIRTY   = 0x1C8;
@@ -244,14 +246,17 @@ int main(int argc, char** argv) {
     }
 
     bool loggedRoot = false;
-    bool loggedMatch = false;
     bool loggedZoom = false;
     bool loggedMaphack = false;
+    float baseZoomAmt = 0.0f;
+    float baseFov = 0.0f;
+    uintptr_t fovOffset = 0;
+    uintptr_t lastNativeCam = 0;
     uint32_t ticks = 0;
     uint32_t matchTicks = 0;
 
     while (true) {
-        usleep(33333); // ~30 Hz
+        usleep(16667); // ~60 Hz
         ticks++;
 
         uintptr_t gS = 0, gK = 0, gSf = 0;
@@ -274,7 +279,7 @@ int main(int argc, char** argv) {
             readMem(heroList + OFF_LIST_SIZE, count);
         }
 
-        if (!loggedRoot || (!loggedMatch && ticks % 150 == 0)) {
+        if (!loggedRoot || (!loggedMaphack && ticks % 300 == 0)) {
             loggedRoot = true;
             uintptr_t mobaCamDbg = 0;
             if (camSys) readMem(camSys + OFF_CAMSYS_MOBA_CAM, mobaCamDbg);
@@ -293,36 +298,80 @@ int main(int argc, char** argv) {
             matchTicks++;
         } else {
             matchTicks = 0;
-            loggedMatch = false;
             loggedZoom = false;
             loggedMaphack = false;
+            baseZoomAmt = 0.0f;
+            baseFov = 0.0f;
+            fovOffset = 0;
         }
 
-        // 1) Camera Zoom at ~3s after match start
-        if (matchTicks > 90 && camSys) {
+        // 1) Camera Zoom at ~2s after match start (60 Hz * 120 = 2s)
+        if (matchTicks > 120 && camSys) {
             uintptr_t mobaCam = 0;
             if (readMem(camSys + OFF_CAMSYS_MOBA_CAM, mobaCam) && mobaCam) {
+                float curZoomAmt = 0.0f, origFov = 0.0f;
+                readMem(mobaCam + OFF_MOBACAM_ZOOM_AMT, curZoomAmt);
+                readMem(mobaCam + OFF_MOBACAM_ORIG_FOV, origFov);
+                if (baseZoomAmt <= 0.01f && curZoomAmt > 0.01f && curZoomAmt < 200.0f) {
+                    baseZoomAmt = curZoomAmt;
+                }
+                if (baseFov <= 0.01f && origFov >= 20.0f && origFov <= 80.0f) {
+                    baseFov = origFov;
+                }
+
+                uintptr_t mainCam = 0, nativeCam = 0;
+                if (readMem(camSys + OFF_CAMSYS_MAIN_CAM, mainCam) && mainCam) {
+                    if (!readMem(mainCam + 0x08, nativeCam) || untagPtr(nativeCam) < 0x10000000ULL) {
+                        readMem(mainCam + 0x10, nativeCam);
+                    }
+                }
+                if (nativeCam != lastNativeCam) {
+                    lastNativeCam = nativeCam;
+                    fovOffset = 0;
+                }
+                if (nativeCam && fovOffset == 0 && baseFov >= 20.0f && baseFov <= 80.0f) {
+                    for (uintptr_t off = 0x40; off <= 0x400; off += 4) {
+                        float v = 0.0f;
+                        if (readMem(nativeCam + off, v) && fabsf(v - baseFov) < 0.05f) {
+                            fovOffset = off;
+                            break;
+                        }
+                    }
+                }
+
                 float zoomRate = cfgBool("CAM_ZOOM", true) ? cfgFloat("CAM_ZOOM_RATE", 1.5f) : 1.0f;
                 if (zoomRate < 1.0f) zoomRate = 1.0f;
                 if (zoomRate > 3.0f) zoomRate = 3.0f;
-                float targetAdd = (zoomRate - 1.0f) * 8.0f;
-                float curAdd = 0.0f;
-                if (readMem(mobaCam + OFF_MOBACAM_ADD_ZOOM, curAdd) && fabsf(curAdd - targetAdd) > 0.05f) {
-                    if (!loggedZoom) {
-                        loggedZoom = true;
-                        char zb[96];
-                        snprintf(zb, sizeof(zb), "LOG:[ExtReader] Zoom write cur=%.2f -> %.2f", curAdd, targetAdd);
-                        sendBridgeLine(zb);
+
+                if (!loggedZoom) {
+                    loggedZoom = true;
+                    char zb[160];
+                    snprintf(zb, sizeof(zb), "LOG:[ExtReader] Zoom init baseZ=%.2f origFov=%.1f fovOff=0x%lx rate=%.2f",
+                             baseZoomAmt, baseFov, static_cast<unsigned long>(fovOffset), zoomRate);
+                    sendBridgeLine(zb);
+                }
+
+                if (baseZoomAmt > 0.01f) {
+                    float targetZoomAmt = baseZoomAmt * zoomRate;
+                    if (fabsf(curZoomAmt - targetZoomAmt) > 0.05f) {
+                        writeMem(mobaCam + OFF_MOBACAM_ZOOM_AMT, targetZoomAmt);
+                        uint8_t dirty = 1;
+                        writeMem(mobaCam + OFF_MOBACAM_DIRTY, dirty);
                     }
-                    writeMem(mobaCam + OFF_MOBACAM_ADD_ZOOM, targetAdd);
-                    uint8_t dirty = 1;
-                    writeMem(mobaCam + OFF_MOBACAM_DIRTY, dirty);
+                }
+                if (nativeCam && fovOffset != 0 && baseFov >= 20.0f) {
+                    float targetFov = baseFov * (1.0f + (zoomRate - 1.0f) * 0.45f);
+                    if (targetFov > 85.0f) targetFov = 85.0f;
+                    float curFov = 0.0f;
+                    if (readMem(nativeCam + fovOffset, curFov) && fabsf(curFov - targetFov) > 0.1f) {
+                        writeMem(nativeCam + fovOffset, targetFov);
+                    }
                 }
             }
         }
 
-        // 2) Maphack at ~5s after match start (only _logicVisible & _meshVisible)
-        if (cfgBool("MAPHACK", true) && matchTicks > 150) {
+        // 2) Maphack at ~3s after match start (only _logicVisible & _meshVisible)
+        if (cfgBool("MAPHACK", true) && matchTicks > 180) {
             uintptr_t elemBase = 0x20;
             uintptr_t testA = 0, testB = 0;
             int32_t cA = 0, cB = 0;
