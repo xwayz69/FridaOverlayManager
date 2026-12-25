@@ -338,12 +338,29 @@ int main(int argc, char** argv) {
 
         if (bc != lastBc || mc != lastMc || needs != lastNeeds || player != lastPlayer || (!player && ticks % 150 == 1)) {
             lastBc = bc; lastMc = mc; lastNeeds = needs; lastPlayer = player;
-            char b[240];
+            int32_t dMin = 0, dMax = 0, dDur = 0, dSd = 0, dPx = 0, dPy = 0;
+            uintptr_t dAtk = 0;
+            float dMod = 0.0f;
+            if (wpn) {
+                readMem(wpn + OFF_WPN_MIN_DMG, dMin);
+                readMem(wpn + OFF_WPN_MAX_DMG, dMax);
+                readMem(wpn + OFF_WPN_DURABILITY, dDur);
+                readMem(wpn + OFF_WPN_SELF_DURAB_DMG, dSd);
+            }
+            if (player) {
+                readMem(player + OFF_BO_NET_X, dPx);
+                readMem(player + OFF_BO_NET_Y, dPy);
+                if (readMem(player + OFF_LO_ATTACK_DATA, dAtk) && dAtk) {
+                    readMem(dAtk + OFF_ATK_DMG_ADD_MOD, dMod);
+                }
+            }
+            char b[256];
             snprintf(b, sizeof(b),
-                "LOG:[ExtReader] bc=0x%lx mc=0x%lx(%d) needs=0x%lx(lpp=0x%lx,pcf=0x%lx) p=0x%lx cam=0x%lx wpn=0x%lx",
-                static_cast<unsigned long>(bc), static_cast<unsigned long>(mc), mcCntDbg,
-                static_cast<unsigned long>(needs), static_cast<unsigned long>(lpp), static_cast<unsigned long>(pcf),
-                static_cast<unsigned long>(player), static_cast<unsigned long>(cam), static_cast<unsigned long>(wpn));
+                "LOG:[ExtReader] p=0x%lx(%d,%d) cam=0x%lx vp=0x%lx wpn=0x%lx(%d..%d,dur=%d,sd=%d) atk=0x%lx(%.2f)",
+                static_cast<unsigned long>(player), dPx, dPy,
+                static_cast<unsigned long>(cam), static_cast<unsigned long>(vpOffset),
+                static_cast<unsigned long>(wpn), dMin, dMax, dDur, dSd,
+                static_cast<unsigned long>(dAtk), dMod);
             sendBridgeLine(b);
         }
 
@@ -367,7 +384,7 @@ int main(int argc, char** argv) {
             }
         }
 
-        // MultiDmg
+        // MultiDmg: boost both WeaponStorageData and AttackStorageData.DamageAddMod
         if (wpn && baseMaxDmg > 0) {
             float mult = cfgBool("MULTIDMG", true) ? cfgFloat("DAMAGE_MULT", 10.0f) : 1.0f;
             if (mult < 1.0f) mult = 1.0f;
@@ -377,6 +394,16 @@ int main(int argc, char** argv) {
             if (readMem(wpn + OFF_WPN_MAX_DMG, curMax) && curMax != targetMax) {
                 writeMem(wpn + OFF_WPN_MIN_DMG, targetMin);
                 writeMem(wpn + OFF_WPN_MAX_DMG, targetMax);
+            }
+        }
+        if (player) {
+            uintptr_t atk = 0;
+            if (readMem(player + OFF_LO_ATTACK_DATA, atk) && atk) {
+                float targetMod = cfgBool("MULTIDMG", true) ? cfgFloat("DAMAGE_MULT", 10.0f) : 0.0f;
+                float curMod = 0.0f;
+                if (readMem(atk + OFF_ATK_DMG_ADD_MOD, curMod) && fabsf(curMod - targetMod) > 0.05f) {
+                    writeMem(atk + OFF_ATK_DMG_ADD_MOD, targetMod);
+                }
             }
         }
 
