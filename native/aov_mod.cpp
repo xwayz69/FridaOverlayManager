@@ -44,6 +44,7 @@ constexpr uintptr_t OFF_ACTOR_LOCATION     = 0x18C; // VInt3 (x, y, z in mm)
 constexpr uintptr_t OFF_ACTOR_BVISIBLE     = 0x1DD;
 constexpr uintptr_t OFF_ACTOR_FORCE_VIS    = 0x200;
 constexpr uintptr_t OFF_ACTOR_CAMP         = 0x22C;
+constexpr uintptr_t OFF_ACTOR_VIS_ARR      = 0x508; // bool[] per camp (0x18 + camp - 1)
 
 // CameraSystem fields
 constexpr uintptr_t OFF_CAMSYS_MAIN_CAM    = 0x108;
@@ -216,14 +217,20 @@ bool projectWorld(const Mat4& vp, float x, float y, float z, float& outNx, float
 }
 
 uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz) {
-    static const uintptr_t candidates[] = {0xDC, 0xEC, 0x100, 0x120, 0x2E4, 0x2C4, 0x304, 0x324, 0xBC};
-    for (uintptr_t off : candidates) {
+    if (!nativeCam || (fabsf(hx) < 0.01f && fabsf(hz) < 0.01f)) return 0;
+    for (uintptr_t off = 0x40; off <= 0x480; off += 4) {
         Mat4 mat{};
         if (!readMem(nativeCam + off, mat)) continue;
         float nx = 0, ny = 0;
         if (projectWorld(mat, hx, hy, hz, nx, ny)) {
             if (nx > 0.15f && nx < 0.85f && ny > 0.15f && ny < 0.85f) {
-                return off;
+                float nx2 = 0, ny2 = 0;
+                if (projectWorld(mat, hx + 2.0f, hy, hz + 2.0f, nx2, ny2)) {
+                    float d = fabsf(nx2 - nx) + fabsf(ny2 - ny);
+                    if (d > 0.002f && d < 0.4f) {
+                        return off;
+                    }
+                }
             }
         }
     }
@@ -382,6 +389,7 @@ int main(int argc, char** argv) {
         bool maphack = cfgBool("MAPHACK", true);
         if (maphack && hasHost) {
             uint8_t one = 1;
+            int32_t campIdx = hostCamp - 1;
             for (const auto& h : heroes) {
                 if (h.camp != hostCamp) {
                     uint8_t vis = 0, fvis = 0;
@@ -390,6 +398,17 @@ int main(int argc, char** argv) {
                     }
                     if (readMem(h.actor + OFF_ACTOR_FORCE_VIS, fvis) && fvis == 0) {
                         writeMem(h.actor + OFF_ACTOR_FORCE_VIS, one);
+                    }
+                    if (campIdx >= 0 && campIdx < 8) {
+                        uintptr_t visArr = 0;
+                        int32_t arrLen = 0;
+                        if (readMem(h.actor + OFF_ACTOR_VIS_ARR, visArr) && visArr &&
+                            readMem(visArr + 0x10, arrLen) && campIdx < arrLen) {
+                            uint8_t cv = 0;
+                            if (readMem(visArr + 0x18 + campIdx, cv) && cv == 0) {
+                                writeMem(visArr + 0x18 + campIdx, one);
+                            }
+                        }
                     }
                 }
             }
@@ -401,8 +420,14 @@ int main(int argc, char** argv) {
         }
 
         uintptr_t mainCam = 0, nativeCam = 0;
-        if (!readMem(camSys + OFF_CAMSYS_MAIN_CAM, mainCam) || !mainCam ||
-            !readMem(mainCam + 0x08, nativeCam) || !nativeCam) {
+        if (!readMem(camSys + OFF_CAMSYS_MAIN_CAM, mainCam) || !mainCam) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+        if (!readMem(mainCam + 0x08, nativeCam) || nativeCam < 0x10000000ULL) {
+            readMem(mainCam + 0x10, nativeCam);
+        }
+        if (!nativeCam) {
             sendBridgeLine("ESP:[]");
             continue;
         }
@@ -412,9 +437,9 @@ int main(int argc, char** argv) {
         }
         if (!loggedMatch && hasHost) {
             loggedMatch = true;
-            char b[128];
-            snprintf(b, sizeof(b), "LOG:[ExtReader] Match camp=%d heroes=%zu vpOff=0x%lx",
-                     hostCamp, heroes.size(), static_cast<unsigned long>(vpOffset));
+            char b[160];
+            snprintf(b, sizeof(b), "LOG:[ExtReader] Match camp=%d pos=(%.1f,%.1f,%.1f) nCam=0x%lx vpOff=0x%lx",
+                     hostCamp, hx, hy, hz, static_cast<unsigned long>(nativeCam), static_cast<unsigned long>(vpOffset));
             sendBridgeLine(b);
         }
         if (vpOffset == 0) {
