@@ -89,11 +89,13 @@ uintptr_t findLibIl2cppBase(int pid) {
     return lastZeroBase ? lastZeroBase : firstBase;
 }
 
-uintptr_t readSingleton(uintptr_t il2cppBase, uintptr_t slotRva) {
+uintptr_t readSingleton(uintptr_t il2cppBase, uintptr_t slotRva, uintptr_t* outKlass = nullptr, uintptr_t* outSf = nullptr) {
     uintptr_t klass = 0;
     if (!readMem(il2cppBase + slotRva, klass) || !klass) return 0;
+    if (outKlass) *outKlass = klass;
     uintptr_t sf = 0;
     if (!readMem(klass + OFF_IL2CPP_STATIC, sf) || !sf) return 0;
+    if (outSf) *outSf = sf;
     uintptr_t inst = 0;
     readMem(sf, inst);
     return inst;
@@ -283,8 +285,9 @@ int main(int argc, char** argv) {
         usleep(33333); // ~30 Hz
         ticks++;
 
-        uintptr_t bc = readSingleton(il2cppBase, OFF_BATTLECTRL_SLOT);
-        uintptr_t mc = readSingleton(il2cppBase, OFF_MONSTERSCTRL_SLOT);
+        uintptr_t bcK = 0, bcSf = 0, mcK = 0, mcSf = 0;
+        uintptr_t bc = readSingleton(il2cppBase, OFF_BATTLECTRL_SLOT, &bcK, &bcSf);
+        uintptr_t mc = readSingleton(il2cppBase, OFF_MONSTERSCTRL_SLOT, &mcK, &mcSf);
         uintptr_t needs = readSingleton(il2cppBase, OFF_NEEDSCTRL_SLOT);
 
         uintptr_t player = 0, cam = 0, wpn = 0;
@@ -298,12 +301,13 @@ int main(int argc, char** argv) {
 
         if (!loggedRoot || (!player && ticks % 150 == 0)) {
             loggedRoot = true;
-            char b[160];
+            char b[200];
             snprintf(b, sizeof(b),
-                "LOG:[ExtReader] base=0x%lx bc=0x%lx mc=0x%lx needs=0x%lx p=0x%lx wpn=0x%lx",
-                static_cast<unsigned long>(il2cppBase), static_cast<unsigned long>(bc),
-                static_cast<unsigned long>(mc), static_cast<unsigned long>(needs),
-                static_cast<unsigned long>(player), static_cast<unsigned long>(wpn));
+                "LOG:[ExtReader] base=0x%lx bc=0x%lx(k=0x%lx,sf=0x%lx) mc=0x%lx(k=0x%lx) needs=0x%lx p=0x%lx wpn=0x%lx",
+                static_cast<unsigned long>(il2cppBase),
+                static_cast<unsigned long>(bc), static_cast<unsigned long>(bcK), static_cast<unsigned long>(bcSf),
+                static_cast<unsigned long>(mc), static_cast<unsigned long>(mcK),
+                static_cast<unsigned long>(needs), static_cast<unsigned long>(player), static_cast<unsigned long>(wpn));
             sendBridgeLine(b);
         }
 
