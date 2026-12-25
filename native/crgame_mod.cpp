@@ -25,16 +25,22 @@ constexpr uintptr_t OFF_IL2CPP_STATIC_FIELDS = 0xB8;
 int g_pid = 0;
 int g_memFd = -1;
 
+inline uintptr_t untagPtr(uintptr_t addr) {
+    return addr & 0x00FFFFFFFFFFFFFFULL;
+}
+
 template <typename T>
 bool readMem(uintptr_t addr, T& out) {
-    if (g_memFd < 0 || addr < 0x10000000ULL || addr > 0x0000800000000000ULL) return false;
-    return pread64(g_memFd, &out, sizeof(T), static_cast<off64_t>(addr)) == sizeof(T);
+    uintptr_t clean = untagPtr(addr);
+    if (g_memFd < 0 || clean < 0x10000000ULL || clean > 0x0000800000000000ULL) return false;
+    return pread64(g_memFd, &out, sizeof(T), static_cast<off64_t>(clean)) == sizeof(T);
 }
 
 template <typename T>
 bool writeMem(uintptr_t addr, const T& val) {
-    if (g_memFd < 0 || addr < 0x10000000ULL || addr > 0x0000800000000000ULL) return false;
-    return pwrite64(g_memFd, &val, sizeof(T), static_cast<off64_t>(addr)) == sizeof(T);
+    uintptr_t clean = untagPtr(addr);
+    if (g_memFd < 0 || clean < 0x10000000ULL || clean > 0x0000800000000000ULL) return false;
+    return pwrite64(g_memFd, &val, sizeof(T), static_cast<off64_t>(clean)) == sizeof(T);
 }
 
 bool readEntityClassName(uintptr_t obj, char* out, size_t outSize) {
