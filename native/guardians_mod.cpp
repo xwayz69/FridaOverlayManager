@@ -347,7 +347,25 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
         DictEntry e{};
         if (!readMem(entryAddr, e)) continue;
         if (e.hashCode < 0) continue;
-        if (e.key == 11 || e.key == 180 || e.key == 212) {
+        if (e.key == 11) {
+            uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
+            if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
+                g_baseStatValues[mapKey] = e.value;
+            }
+            float baseVal = g_baseStatValues[mapKey];
+            float targetVal = dmgOn ? (baseVal + 5000.0f) : baseVal;
+            if (fabsf(e.value - targetVal) > 0.01f) {
+                if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
+            }
+            if (dmgOn && !g_loggedDmgStat) {
+                g_loggedDmgStat = true;
+                float rb = 0.0f;
+                readMem(entryAddr + 0x0C, rb);
+                char b[112];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] Dmg(%d) %.1f->%.1f (rb=%.1f)", e.key, baseVal, targetVal, rb);
+                sendBridgeLine(b);
+            }
+        } else if (e.key == 180 || e.key == 212) {
             uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
             if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
                 g_baseStatValues[mapKey] = e.value;
@@ -356,14 +374,6 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
             float targetVal = dmgOn ? (baseVal + 250.0f) : baseVal;
             if (fabsf(e.value - targetVal) > 0.01f) {
                 if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
-            }
-            if (dmgOn && !g_loggedDmgStat && e.key == 11) {
-                g_loggedDmgStat = true;
-                float rb = 0.0f;
-                readMem(entryAddr + 0x0C, rb);
-                char b[112];
-                snprintf(b, sizeof(b), "LOG:[ExtReader] Dmg(%d) %.1f->%.1f (rb=%.1f)", e.key, baseVal, targetVal, rb);
-                sendBridgeLine(b);
             }
         } else if (e.key == 12 || e.key == 152 || e.key == 108 ||
                    e.key == 161 || e.key == 163 || e.key == 165 || e.key == 211) {
@@ -421,26 +431,6 @@ int editStatDic(uintptr_t statDic, uint64_t tag, bool dmgOn, float mult, bool no
                 char b[112];
                 snprintf(b, sizeof(b), "LOG:[ExtReader] HpRegen(142) %.2f->%.2f (rb=%.2f)", baseVal, targetVal, rb);
                 sendBridgeLine(b);
-            }
-        } else if (e.key == 126) {
-            uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
-            if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
-                g_baseStatValues[mapKey] = e.value;
-            }
-            float baseVal = g_baseStatValues[mapKey];
-            float targetVal = noDmgOn ? (baseVal + 5000.0f) : baseVal;
-            if (fabsf(e.value - targetVal) > 0.01f) {
-                if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
-            }
-        } else if (e.key == 127) {
-            uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
-            if (g_baseStatValues.find(mapKey) == g_baseStatValues.end()) {
-                g_baseStatValues[mapKey] = e.value;
-            }
-            float baseVal = g_baseStatValues[mapKey];
-            float targetVal = noDmgOn ? (baseVal + 2.50f) : baseVal;
-            if (fabsf(e.value - targetVal) > 0.01f) {
-                if (writeMem(entryAddr + 0x0C, targetVal)) wrote++;
             }
         } else if (e.key == 21 || e.key == 22 || e.key == 153) {
             uint64_t mapKey = (tag << 16) | static_cast<uint32_t>(e.key);
