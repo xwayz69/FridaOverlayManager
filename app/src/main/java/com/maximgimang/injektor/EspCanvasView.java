@@ -152,7 +152,7 @@ public class EspCanvasView extends View {
             }
 
             if (snaplinesEnabled) {
-                canvas.drawLine(topCenterX, 0f, e.x, e.y - halfH, linePaint);
+                canvas.drawLine(topCenterX, (float) getHeight(), e.x, e.y + halfH, linePaint);
             }
 
             if (e.label != null && !e.label.isEmpty()) {

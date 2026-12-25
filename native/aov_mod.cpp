@@ -47,7 +47,13 @@ constexpr uintptr_t OFF_ACTOR_CAMP         = 0x22C;
 constexpr uintptr_t OFF_ACTOR_VIS_ARR      = 0x508; // bool[] per camp (0x18 + camp - 1)
 
 // CameraSystem fields
+constexpr uintptr_t OFF_CAMSYS_MOBA_CAM    = 0x18;
 constexpr uintptr_t OFF_CAMSYS_MAIN_CAM    = 0x108;
+
+// Moba_Camera fields
+constexpr uintptr_t OFF_MOBACAM_ZOOM_AMT   = 0x90;
+constexpr uintptr_t OFF_MOBACAM_ZOOM_RATE  = 0x98;
+constexpr uintptr_t OFF_MOBACAM_DIRTY      = 0xDC;
 
 int g_pid = 0;
 int g_memFd = -1;
@@ -425,6 +431,21 @@ int main(int argc, char** argv) {
             }
         }
 
+        if (cfgBool("CAM_ZOOM", true) && camSys) {
+            uintptr_t mobaCam = 0;
+            if (readMem(camSys + OFF_CAMSYS_MOBA_CAM, mobaCam) && mobaCam) {
+                float targetZoom = cfgFloat("CAM_ZOOM_RATE", 1.5f);
+                if (targetZoom < 1.0f) targetZoom = 1.0f;
+                if (targetZoom > 3.0f) targetZoom = 3.0f;
+                float curZoom = 0.0f;
+                if (readMem(mobaCam + OFF_MOBACAM_ZOOM_RATE, curZoom) && fabsf(curZoom - targetZoom) > 0.01f) {
+                    writeMem(mobaCam + OFF_MOBACAM_ZOOM_RATE, targetZoom);
+                    uint8_t dirty = 1;
+                    writeMem(mobaCam + OFF_MOBACAM_DIRTY, dirty);
+                }
+            }
+        }
+
         if (!cfgBool("ESP_OVERLAY", true) || !camSys) {
             sendBridgeLine("ESP:[]");
             continue;
@@ -498,7 +519,7 @@ int main(int argc, char** argv) {
             float boxW = boxH * 0.55f;
             float cy = (fy + hyScreen) * 0.5f;
 
-            if (fx >= -0.1f && fx <= 1.1f && cy >= -0.1f && cy <= 1.1f) {
+            if (fx >= -1.2f && fx <= 2.2f && cy >= -1.2f && cy <= 2.2f) {
                 const char* col = (hasHost && h.camp == hostCamp) ? "#38BDF8" : "#EF4444";
                 int n = snprintf(item, sizeof(item),
                     "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"color\":\"%s\",\"label\":\"Enemy [%dm]\"}",

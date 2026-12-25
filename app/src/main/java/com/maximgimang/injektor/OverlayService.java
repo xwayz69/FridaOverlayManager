@@ -820,6 +820,8 @@ public class OverlayService extends Service {
                 jsConfigMap.put("ESP_SKIP_TEAM", "true");
                 jsConfigMap.put("ESP_MAX_DISTANCE", "200.0");
                 jsConfigMap.put("MAPHACK", "true");
+                jsConfigMap.put("CAM_ZOOM", "true");
+                jsConfigMap.put("CAM_ZOOM_RATE", "1.5");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
@@ -898,12 +900,12 @@ public class OverlayService extends Service {
                         double parsed = 1.0;
                         try { parsed = Double.parseDouble(val); } catch (Exception ignored) {}
 
-                        final boolean isSpeed = key.contains("SPEED");
+                        final boolean isSpeed = key.contains("SPEED") || key.contains("ZOOM");
                         final boolean isFrac = !isSpeed && (key.contains("FOV") || key.contains("SMOOTH") || parsed <= 1.0);
                         final boolean isDist = !isFrac && !isSpeed && key.contains("DISTANCE");
-                        final double minVal = isFrac ? 0.05 : (isSpeed ? 0.5 : (isDist ? 20.0 : 0.5));
+                        final double minVal = isFrac ? 0.05 : (key.contains("ZOOM") ? 1.0 : (isSpeed ? 0.5 : (isDist ? 20.0 : 0.5)));
                         final double stepVal = isFrac ? 0.01 : (isSpeed ? 0.1 : (isDist ? 10.0 : 0.5));
-                        final int maxSteps = isFrac ? 95 : (isSpeed ? 45 : (isDist ? 48 : 99));
+                        final int maxSteps = isFrac ? 95 : (key.contains("ZOOM") ? 20 : (isSpeed ? 45 : (isDist ? 48 : 99)));
 
                         int initProg = (int) Math.round((parsed - minVal) / stepVal);
                         if (initProg < 0) initProg = 0;
