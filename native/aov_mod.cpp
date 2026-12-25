@@ -222,8 +222,10 @@ bool projectWorld(const Mat4& vp, float x, float y, float z, float& outNx, float
     return true;
 }
 
-uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz) {
+uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz, std::string& outLog) {
     if (!nativeCam || (fabsf(hx) < 0.01f && fabsf(hz) < 0.01f)) return 0;
+    struct Cand { uintptr_t off; float scale; };
+    std::vector<Cand> cands;
     for (uintptr_t off = 0x40; off <= 0x800; off += 4) {
         Mat4 mat{};
         if (!readMem(nativeCam + off, mat)) continue;
@@ -245,11 +247,26 @@ uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz) 
         float d1 = sqrtf(dx1 * dx1 + dy1 * dy1);
         float d2 = sqrtf(dx2 * dx2 + dy2 * dy2);
         float cross = fabsf(dx1 * dy2 - dy1 * dx2);
-        if (d1 > 0.12f && d1 < 0.85f && d2 > 0.12f && d2 < 0.85f && cross > 0.02f) {
-            return off;
+        if (d1 > 0.08f && d1 < 0.85f && d2 > 0.08f && d2 < 0.85f && cross > 0.01f) {
+            cands.push_back({off, d1 + d2});
+            if (cands.size() >= 8) break;
         }
     }
-    return 0;
+    if (cands.empty()) return 0;
+    // Prefer candidate with smallest screen-space scale (zoomed render VP over unzoomed culling VP)
+    // and on ties prefer the later offset.
+    Cand best = cands[0];
+    char buf[256];
+    int pos = snprintf(buf, sizeof(buf), "LOG:[ExtReader] VP cands(%zu):", cands.size());
+    for (const auto& c : cands) {
+        pos += snprintf(buf + pos, sizeof(buf) - pos, " 0x%lx(%.2f)",
+                        static_cast<unsigned long>(c.off), c.scale);
+        if (c.scale <= best.scale + 0.005f) {
+            best = c;
+        }
+    }
+    outLog = buf;
+    return best.off;
 }
 
 struct HeroInfo {
@@ -297,6 +314,8 @@ int main(int argc, char** argv) {
     bool loggedVp = false;
     uintptr_t vpOffset = 0;
     uintptr_t lastNativeCam = 0;
+    float lastZoomApplied = -1.0f;
+    uint32_t vpDelayFrames = 0;
     uint32_t diagTicks = 0;
 
     while (true) {
@@ -431,12 +450,18 @@ int main(int argc, char** argv) {
             }
         }
 
+        float targetZoom = cfgBool("CAM_ZOOM", true) ? cfgFloat("CAM_ZOOM_RATE", 1.5f) : 1.0f;
+        if (targetZoom < 1.0f) targetZoom = 1.0f;
+        if (targetZoom > 3.0f) targetZoom = 3.0f;
+        if (fabsf(targetZoom - lastZoomApplied) > 0.02f) {
+            lastZoomApplied = targetZoom;
+            vpOffset = 0;
+            loggedVp = false;
+            vpDelayFrames = 5; // wait a few frames for Moba_Camera to update VP matrix
+        }
         if (cfgBool("CAM_ZOOM", true) && camSys) {
             uintptr_t mobaCam = 0;
             if (readMem(camSys + OFF_CAMSYS_MOBA_CAM, mobaCam) && mobaCam) {
-                float targetZoom = cfgFloat("CAM_ZOOM_RATE", 1.5f);
-                if (targetZoom < 1.0f) targetZoom = 1.0f;
-                if (targetZoom > 3.0f) targetZoom = 3.0f;
                 float curZoom = 0.0f;
                 if (readMem(mobaCam + OFF_MOBACAM_ZOOM_RATE, curZoom) && fabsf(curZoom - targetZoom) > 0.01f) {
                     writeMem(mobaCam + OFF_MOBACAM_ZOOM_RATE, targetZoom);
@@ -468,9 +493,14 @@ int main(int argc, char** argv) {
             lastNativeCam = nativeCam;
             vpOffset = 0;
             loggedVp = false;
+            vpDelayFrames = 5;
         }
-        if (vpOffset == 0 && hasHost) {
-            vpOffset = findViewProjOffset(nativeCam, hx, hy, hz);
+        if (vpDelayFrames > 0) {
+            vpDelayFrames--;
+        }
+        std::string vpCandLog;
+        if (vpOffset == 0 && vpDelayFrames == 0 && hasHost) {
+            vpOffset = findViewProjOffset(nativeCam, hx, hy, hz, vpCandLog);
         }
         if (!loggedMatch && hasHost) {
             loggedMatch = true;
@@ -481,6 +511,7 @@ int main(int argc, char** argv) {
         }
         if (vpOffset != 0 && !loggedVp) {
             loggedVp = true;
+            if (!vpCandLog.empty()) sendBridgeLine(vpCandLog);
             char b[96];
             snprintf(b, sizeof(b), "LOG:[ExtReader] VP locked nCam=0x%lx vpOff=0x%lx",
                      static_cast<unsigned long>(nativeCam), static_cast<unsigned long>(vpOffset));
