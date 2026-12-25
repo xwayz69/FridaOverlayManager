@@ -26,15 +26,18 @@ constexpr uintptr_t OFF_IL2CPP_STATIC      = 0xB8;
 
 // KyriosFramework fields
 constexpr uintptr_t OFF_KF_PLAYER_CENTER   = 0x48;
+constexpr uintptr_t OFF_KF_HOST_LOGIC      = 0x50;
+
+// VHostLogic fields
+constexpr uintptr_t OFF_VHOST_PLAYER       = 0x08;
 
 // GamePlayerCenter fields
 constexpr uintptr_t OFF_GPC_PLAYER_LIST    = 0x20;
-constexpr uintptr_t OFF_GPC_HOST_PLAYER_ID = 0x88;
 
 // Player / PlayerBase fields
 constexpr uintptr_t OFF_PLAYER_ID          = 0x08;
 constexpr uintptr_t OFF_PLAYER_CAMP        = 0x30;
-constexpr uintptr_t OFF_PLAYER_CAPTAIN     = 0x198;
+constexpr uintptr_t OFF_PLAYER_CAPTAIN     = 0x1A0; // PoolObjHandle<ActorLinker> at 0x198 (+0x08 _handleObj)
 
 // ActorLinker fields
 constexpr uintptr_t OFF_ACTOR_LOCATION     = 0x18C; // VInt3 (x, y, z in mm)
@@ -283,12 +286,20 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        uintptr_t gpc = 0, listView = 0, innerList = 0, items = 0;
+        uintptr_t gpc = 0, hostLogic = 0, hostPlayer = 0, listView = 0, innerList = 0, items = 0;
         int32_t count = 0;
         uint32_t hostId = 0;
+        int32_t hostCamp = 0;
+        uintptr_t hostActor = 0;
         readMem(kf + OFF_KF_PLAYER_CENTER, gpc);
+        if (readMem(kf + OFF_KF_HOST_LOGIC, hostLogic) && hostLogic) {
+            if (readMem(hostLogic + OFF_VHOST_PLAYER, hostPlayer) && hostPlayer) {
+                readMem(hostPlayer + OFF_PLAYER_ID, hostId);
+                readMem(hostPlayer + OFF_PLAYER_CAMP, hostCamp);
+                readMem(hostPlayer + OFF_PLAYER_CAPTAIN, hostActor);
+            }
+        }
         if (gpc) {
-            readMem(gpc + OFF_GPC_HOST_PLAYER_ID, hostId);
             if (readMem(gpc + OFF_GPC_PLAYER_LIST, listView) && listView) {
                 if (readMem(listView + 0x08, innerList) && innerList) {
                     readMem(innerList + 0x08, items);
@@ -307,12 +318,12 @@ int main(int argc, char** argv) {
                 readMem(p0 + OFF_PLAYER_CAMP, c0);
                 readMem(p0 + OFF_PLAYER_CAPTAIN, a0);
             }
-            char b[160];
+            char b[180];
             snprintf(b, sizeof(b),
-                "LOG:[ExtReader] kf=0x%lx cam=0x%lx gpc=0x%lx cnt=%d hid=%u p0=0x%lx(id=%u,c=%d,a=0x%lx)",
+                "LOG:[ExtReader] kf=0x%lx cam=0x%lx hp=0x%lx(c=%d,a=0x%lx) cnt=%d p0=0x%lx(c=%d,a=0x%lx)",
                 static_cast<unsigned long>(kf), static_cast<unsigned long>(camSys),
-                static_cast<unsigned long>(gpc), count, hostId,
-                static_cast<unsigned long>(p0), pid0, c0, static_cast<unsigned long>(a0));
+                static_cast<unsigned long>(hostPlayer), hostCamp, static_cast<unsigned long>(hostActor),
+                count, static_cast<unsigned long>(p0), c0, static_cast<unsigned long>(a0));
             sendBridgeLine(b);
         }
 
@@ -322,9 +333,17 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        int32_t hostCamp = 0;
         float hx = 0, hy = 0, hz = 0;
-        bool hasHost = false;
+        bool hasHost = (hostCamp != 0);
+        if (hostActor) {
+            int32_t vx = 0, vy = 0, vz = 0;
+            readMem(hostActor + OFF_ACTOR_LOCATION + 0, vx);
+            readMem(hostActor + OFF_ACTOR_LOCATION + 4, vy);
+            readMem(hostActor + OFF_ACTOR_LOCATION + 8, vz);
+            hx = static_cast<float>(vx) * 0.001f;
+            hy = static_cast<float>(vy) * 0.001f;
+            hz = static_cast<float>(vz) * 0.001f;
+        }
         std::vector<HeroInfo> heroes;
         heroes.reserve(count);
 
@@ -347,7 +366,7 @@ int main(int argc, char** argv) {
             float fy = static_cast<float>(vy) * 0.001f;
             float fz = static_cast<float>(vz) * 0.001f;
 
-            if (pid == hostId && hostId != 0) {
+            if (!hostActor && pid == hostId && hostId != 0) {
                 hostCamp = camp;
                 hx = fx; hy = fy; hz = fz;
                 hasHost = true;
