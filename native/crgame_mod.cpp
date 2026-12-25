@@ -173,7 +173,7 @@ bool setBoundedFp(uintptr_t bc, int64_t val, bool setMinZero = false) {
     return true;
 }
 
-int applyPlayerAttributes(uintptr_t attrComp, bool autoShoot, bool unliStam, bool antiTackle) {
+int applyPlayerAttributes(uintptr_t attrComp, bool autoShoot, bool unliStam, bool unliSprint) {
     uintptr_t dict = 0, entries = 0;
     int32_t count = 0;
     if (!readMem(attrComp + 0x28, dict) || !dict) return 0;
@@ -190,12 +190,25 @@ int applyPlayerAttributes(uintptr_t attrComp, bool autoShoot, bool unliStam, boo
         if (!readMem(e + 0x10, bc) || !bc) continue;
 
         if (unliStam) {
-            if (key == 6001 || key == 6002) { // CurrentStamina_LV3 / CurrentEnergy_LV3
+            if (key == 6002) { // CurrentEnergy_LV3
                 int64_t maxVal = 0;
                 if (!readMem(bc + 0x18, maxVal) || maxVal <= 0) maxVal = 100LL * FP_ONE;
                 if (setBoundedFp(bc, maxVal)) modified++;
-            } else if (key == 3037 || key == 3038 || key == 3039 || key == 3044) {
+            } else if (key == 3044) { // EnergyRecovery_LV3
                 if (setBoundedFp(bc, 100LL * FP_ONE)) modified++;
+            }
+        }
+
+        if (unliSprint) {
+            if (key == 6001) { // CurrentStamina_LV3
+                int64_t maxVal = 0;
+                if (!readMem(bc + 0x18, maxVal) || maxVal <= 0) maxVal = 100LL * FP_ONE;
+                if (setBoundedFp(bc, maxVal)) modified++;
+            } else if (key == 3034 || key == 3035 || key == 3036 ||
+                       key == 3037 || key == 3038 || key == 3039) { // Stamina & StaminaRecovery
+                if (setBoundedFp(bc, 100LL * FP_ONE)) modified++;
+            } else if (key == 3024 || key == 3030) { // SprintSpeedHasBallReal / SprintSpeedNoBallReal
+                if (setBoundedFp(bc, 12LL * FP_ONE)) modified++;
             }
         }
 
@@ -206,17 +219,6 @@ int applyPlayerAttributes(uintptr_t attrComp, bool autoShoot, bool unliStam, boo
                 if (setBoundedFp(bc, 0, true)) modified++;
             } else if (key == 3006 || key == 3008) { // ShootStrengthRatio
                 if (setBoundedFp(bc, 2LL * FP_ONE)) modified++;
-            }
-        }
-
-        if (antiTackle) {
-            if (key == 2002 || key == 2003 || key == 2004 || key == 2024 || key == 2025 ||
-                key == 3004 || key == 3014 || key == 3016 || key == 3040 || key == 3045) {
-                if (setBoundedFp(bc, 999LL * FP_ONE)) modified++;
-            } else if (key == 3002 || key == 3015 || key == 3017 || key == 3049) {
-                if (setBoundedFp(bc, 10LL * FP_ONE)) modified++;
-            } else if (key == 3003) {
-                if (setBoundedFp(bc, 0, true)) modified++;
             }
         }
     }
@@ -320,7 +322,7 @@ int main(int argc, char** argv) {
 
         bool autoShoot = cfgBool("AUTO_SHOOT_GOAL", true);
         bool unliStam = cfgBool("UNLI_STAMINA_SKILL", true);
-        bool antiTackle = cfgBool("ANTI_TACKLE_BALL", true);
+        bool unliSprint = cfgBool("UNLI_SPRINT", true);
 
         for (int32_t i = 0; i < size; i++) {
             uintptr_t ent = 0;
@@ -339,7 +341,7 @@ int main(int argc, char** argv) {
                 if (!readMem(cItems + 0x20 + static_cast<uintptr_t>(c) * 8, comp) || !comp) continue;
                 char cname[32]{};
                 if (readEntityClassName(comp, cname, sizeof(cname)) && strcmp(cname, "PlayerAttributeComponent") == 0) {
-                    int modCount = applyPlayerAttributes(comp, autoShoot, unliStam, antiTackle);
+                    int modCount = applyPlayerAttributes(comp, autoShoot, unliStam, unliSprint);
                     if (!loggedMatch && modCount > 0) {
                         loggedMatch = true;
                         char b[112];

@@ -814,7 +814,7 @@ public class OverlayService extends Service {
             } else if (scriptPath.toLowerCase().contains("crgame")) {
                 jsConfigMap.put("AUTO_SHOOT_GOAL", "true");
                 jsConfigMap.put("UNLI_STAMINA_SKILL", "true");
-                jsConfigMap.put("ANTI_TACKLE_BALL", "true");
+                jsConfigMap.put("UNLI_SPRINT", "true");
             } else if (scriptPath.toLowerCase().contains("aov")) {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("ESP_SKIP_TEAM", "true");
