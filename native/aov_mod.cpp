@@ -283,15 +283,17 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        uintptr_t gpc = 0, playerList = 0, items = 0;
+        uintptr_t gpc = 0, listView = 0, innerList = 0, items = 0;
         int32_t count = 0;
         uint32_t hostId = 0;
         readMem(kf + OFF_KF_PLAYER_CENTER, gpc);
         if (gpc) {
             readMem(gpc + OFF_GPC_HOST_PLAYER_ID, hostId);
-            if (readMem(gpc + OFF_GPC_PLAYER_LIST, playerList) && playerList) {
-                readMem(playerList + 0x10, items);
-                readMem(playerList + 0x18, count);
+            if (readMem(gpc + OFF_GPC_PLAYER_LIST, listView) && listView) {
+                if (readMem(listView + 0x08, innerList) && innerList) {
+                    readMem(innerList + 0x08, items);
+                    readMem(innerList + 0x10, count);
+                }
             }
         }
 
@@ -300,7 +302,7 @@ int main(int argc, char** argv) {
             uintptr_t p0 = 0, a0 = 0;
             uint32_t pid0 = 0;
             int32_t c0 = 0;
-            if (items && count > 0 && readMem(items + 0x20, p0) && p0) {
+            if (items && count > 0 && readMem(items + 0x18, p0) && p0) {
                 readMem(p0 + OFF_PLAYER_ID, pid0);
                 readMem(p0 + OFF_PLAYER_CAMP, c0);
                 readMem(p0 + OFF_PLAYER_CAPTAIN, a0);
@@ -314,7 +316,7 @@ int main(int argc, char** argv) {
             sendBridgeLine(b);
         }
 
-        if (!gpc || !playerList || !items || count <= 0 || count > 20) {
+        if (!gpc || !innerList || !items || count <= 0 || count > 20) {
             loggedMatch = false;
             sendBridgeLine("ESP:[]");
             continue;
@@ -328,7 +330,7 @@ int main(int argc, char** argv) {
 
         for (int32_t i = 0; i < count; i++) {
             uintptr_t player = 0;
-            if (!readMem(items + 0x20 + static_cast<uintptr_t>(i) * 8, player) || !player) continue;
+            if (!readMem(items + 0x18 + static_cast<uintptr_t>(i) * 8, player) || !player) continue;
             uint32_t pid = 0;
             int32_t camp = 0;
             uintptr_t actor = 0;
@@ -381,7 +383,7 @@ int main(int argc, char** argv) {
 
         uintptr_t mainCam = 0, nativeCam = 0;
         if (!readMem(camSys + OFF_CAMSYS_MAIN_CAM, mainCam) || !mainCam ||
-            !readMem(mainCam + 0x10, nativeCam) || !nativeCam) {
+            !readMem(mainCam + 0x08, nativeCam) || !nativeCam) {
             sendBridgeLine("ESP:[]");
             continue;
         }
