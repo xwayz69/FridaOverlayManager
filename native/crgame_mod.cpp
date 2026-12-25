@@ -251,16 +251,32 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    bool loggedBase = false;
     bool loggedRoot = false;
     bool loggedMatch = false;
+    uint32_t diagTicks = 0;
 
     while (true) {
         usleep(33000); // ~30 Hz
+        diagTicks++;
 
         uintptr_t gmTypeInfo = 0, gmStatic = 0, master = 0;
-        if (!readMem(il2cppBase + OFF_GAMEMAIN_TYPEINFO, gmTypeInfo) || !gmTypeInfo) continue;
-        if (!readMem(gmTypeInfo + OFF_IL2CPP_STATIC_FIELDS, gmStatic) || !gmStatic) continue;
-        if (!readMem(gmStatic + 0x00, master) || !master) continue;
+        readMem(il2cppBase + OFF_GAMEMAIN_TYPEINFO, gmTypeInfo);
+        if (gmTypeInfo) readMem(gmTypeInfo + OFF_IL2CPP_STATIC_FIELDS, gmStatic);
+        if (gmStatic) readMem(gmStatic + 0x00, master);
+
+        if (!loggedBase || (diagTicks % 150 == 0 && !loggedRoot)) {
+            loggedBase = true;
+            char b[140];
+            snprintf(b, sizeof(b), "LOG:[ExtReader] base=0x%lx ti=0x%lx st=0x%lx m=0x%lx",
+                static_cast<unsigned long>(il2cppBase),
+                static_cast<unsigned long>(gmTypeInfo),
+                static_cast<unsigned long>(gmStatic),
+                static_cast<unsigned long>(master));
+            sendBridgeLine(b);
+        }
+
+        if (!gmTypeInfo || !gmStatic || !master) continue;
 
         if (!loggedRoot) {
             loggedRoot = true;
@@ -287,6 +303,14 @@ int main(int argc, char** argv) {
         if (!readMem(entitySys + 0x30, entitiesList) || !entitiesList) continue;
         if (!readMem(entitiesList + 0x10, items) || !items) continue;
         if (!readMem(entitiesList + 0x18, size) || size <= 0 || size > 256) continue;
+
+        static bool loggedEntSearch = false;
+        if (!loggedEntSearch) {
+            loggedEntSearch = true;
+            char b[128];
+            snprintf(b, sizeof(b), "LOG:[ExtReader] Match localId=%u ents=%d", localEntityId, size);
+            sendBridgeLine(b);
+        }
 
         bool autoShoot = cfgBool("AUTO_SHOOT_GOAL", true);
         bool unliStam = cfgBool("UNLI_STAMINA_SKILL", true);
