@@ -1,0 +1,427 @@
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <math.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+constexpr int BRIDGE_PORT = 27055;
+
+// com.garena.game.kgid ARM64 offsets (from com.garena.game.kgid_dump)
+constexpr uintptr_t OFF_KYRIOS_SLOT        = 0xA496040;
+constexpr uintptr_t OFF_CAMERASYS_SLOT     = 0xA4F78B0;
+constexpr uintptr_t OFF_IL2CPP_STATIC      = 0xB8;
+
+// KyriosFramework fields
+constexpr uintptr_t OFF_KF_PLAYER_CENTER   = 0x48;
+
+// GamePlayerCenter fields
+constexpr uintptr_t OFF_GPC_PLAYER_LIST    = 0x20;
+constexpr uintptr_t OFF_GPC_HOST_PLAYER_ID = 0x88;
+
+// Player / PlayerBase fields
+constexpr uintptr_t OFF_PLAYER_ID          = 0x08;
+constexpr uintptr_t OFF_PLAYER_CAMP        = 0x30;
+constexpr uintptr_t OFF_PLAYER_CAPTAIN     = 0x198;
+
+// ActorLinker fields
+constexpr uintptr_t OFF_ACTOR_LOCATION     = 0x18C; // VInt3 (x, y, z in mm)
+constexpr uintptr_t OFF_ACTOR_BVISIBLE     = 0x1DD;
+constexpr uintptr_t OFF_ACTOR_FORCE_VIS    = 0x200;
+constexpr uintptr_t OFF_ACTOR_CAMP         = 0x22C;
+
+// CameraSystem fields
+constexpr uintptr_t OFF_CAMSYS_MAIN_CAM    = 0x108;
+
+int g_pid = 0;
+int g_memFd = -1;
+
+inline uintptr_t untagPtr(uintptr_t addr) {
+    return addr & 0x00FFFFFFFFFFFFFFULL;
+}
+
+template <typename T>
+bool readMem(uintptr_t addr, T& out) {
+    uintptr_t clean = untagPtr(addr);
+    if (g_memFd < 0 || clean < 0x10000000ULL || clean > 0x0000800000000000ULL) return false;
+    return pread64(g_memFd, &out, sizeof(T), static_cast<off64_t>(clean)) == sizeof(T);
+}
+
+template <typename T>
+bool writeMem(uintptr_t addr, const T& val) {
+    uintptr_t clean = untagPtr(addr);
+    if (g_memFd < 0 || clean < 0x10000000ULL || clean > 0x0000800000000000ULL) return false;
+    return pwrite64(g_memFd, &val, sizeof(T), static_cast<off64_t>(clean)) == sizeof(T);
+}
+
+uintptr_t findLibIl2cppBase(int pid) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/maps", pid);
+    FILE* fp = fopen(path, "r");
+    if (!fp) return 0;
+    char line[512];
+    uintptr_t base = 0;
+    while (fgets(line, sizeof(line), fp)) {
+        if (strstr(line, "libil2cpp.so")) {
+            unsigned long start = 0;
+            if (sscanf(line, "%lx-", &start) == 1) {
+                base = static_cast<uintptr_t>(start);
+                break;
+            }
+        }
+    }
+    fclose(fp);
+    return base;
+}
+
+// Resolve MonoSingleton<T>::_instance from MethodInfo slot
+uintptr_t readMonoSingleton(uintptr_t il2cppBase, uintptr_t slotOff) {
+    uintptr_t slot = 0, method = 0, klass = 0, rgctx = 0, targetKlass = 0, staticFields = 0, inst = 0;
+    if (!readMem(il2cppBase + slotOff, slot) || !slot) return 0;
+    if (!readMem(slot, method) || !method) return 0;
+    if (!readMem(method + 0x20, klass) || !klass) return 0;
+    if (!readMem(klass + 0xC0, rgctx) || !rgctx) return 0;
+    if (!readMem(rgctx + 0x28, targetKlass) || !targetKlass) return 0;
+    if (!readMem(targetKlass + OFF_IL2CPP_STATIC, staticFields) || !staticFields) return 0;
+    if (!readMem(staticFields + 0x00, inst) || !inst) return 0;
+    return inst;
+}
+
+std::mutex g_cfgMutex;
+std::unordered_map<std::string, std::string> g_cfg;
+
+bool cfgBool(const char* key, bool defVal) {
+    std::lock_guard<std::mutex> lk(g_cfgMutex);
+    auto it = g_cfg.find(key);
+    if (it == g_cfg.end()) return defVal;
+    return it->second == "true" || it->second == "1";
+}
+
+float cfgFloat(const char* key, float defVal) {
+    std::lock_guard<std::mutex> lk(g_cfgMutex);
+    auto it = g_cfg.find(key);
+    if (it == g_cfg.end()) return defVal;
+    char* end = nullptr;
+    float v = strtof(it->second.c_str(), &end);
+    return (end != it->second.c_str()) ? v : defVal;
+}
+
+std::mutex g_sockMutex;
+int g_sockFd = -1;
+
+void sendBridgeLine(const std::string& line) {
+    std::lock_guard<std::mutex> lk(g_sockMutex);
+    if (g_sockFd < 0) return;
+    std::string msg = line + "\n";
+    ssize_t sent = send(g_sockFd, msg.data(), msg.size(), MSG_NOSIGNAL);
+    if (sent <= 0) {
+        close(g_sockFd);
+        g_sockFd = -1;
+    }
+}
+
+void handleBridgeCommand(const std::string& line) {
+    if (line.rfind("CFG:", 0) == 0 || line.rfind("CMD:SET:", 0) == 0) {
+        std::string kv = (line.rfind("CMD:SET:", 0) == 0) ? line.substr(8) : line.substr(4);
+        size_t eq = kv.find('=');
+        if (eq != std::string::npos) {
+            bool firstCfg = false;
+            {
+                std::lock_guard<std::mutex> lk(g_cfgMutex);
+                firstCfg = g_cfg.empty();
+                g_cfg[kv.substr(0, eq)] = kv.substr(eq + 1);
+            }
+            if (firstCfg) {
+                sendBridgeLine("LOG:[ExtReader] Config synced from UI!");
+            }
+        }
+    }
+}
+
+void* bridgeThread(void*) {
+    while (true) {
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd >= 0) {
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(BRIDGE_PORT);
+            addr.sin_addr.s_addr = inet_addr("127.0.0.1");
+            if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
+                {
+                    std::lock_guard<std::mutex> lk(g_sockMutex);
+                    g_sockFd = fd;
+                }
+                sendBridgeLine("LOG:[ExtReader] Connected (AOV no-inject)");
+                char buf[2048];
+                std::string pending;
+                while (true) {
+                    ssize_t n = recv(fd, buf, sizeof(buf), 0);
+                    if (n <= 0) break;
+                    pending.append(buf, n);
+                    size_t nl;
+                    while ((nl = pending.find('\n')) != std::string::npos) {
+                        std::string line = pending.substr(0, nl);
+                        pending.erase(0, nl + 1);
+                        if (!line.empty() && line.back() == '\r') line.pop_back();
+                        handleBridgeCommand(line);
+                    }
+                }
+                {
+                    std::lock_guard<std::mutex> lk(g_sockMutex);
+                    if (g_sockFd == fd) g_sockFd = -1;
+                }
+            }
+            close(fd);
+        }
+        sleep(2);
+    }
+    return nullptr;
+}
+
+struct Mat4 { float m[16]; };
+
+bool projectWorld(const Mat4& vp, float x, float y, float z, float& outNx, float& outNy) {
+    // Unity column-major Matrix4x4: m[0..3]=col0, m[4..7]=col1, m[8..11]=col2, m[12..15]=col3
+    float w = vp.m[3] * x + vp.m[7] * y + vp.m[11] * z + vp.m[15];
+    if (w < 0.1f) return false;
+    float cx = vp.m[0] * x + vp.m[4] * y + vp.m[8] * z + vp.m[12];
+    float cy = vp.m[1] * x + vp.m[5] * y + vp.m[9] * z + vp.m[13];
+    float ndcX = cx / w;
+    float ndcY = cy / w;
+    if (!isfinite(ndcX) || !isfinite(ndcY)) return false;
+    outNx = (ndcX + 1.0f) * 0.5f;
+    outNy = (1.0f - ndcY) * 0.5f;
+    return true;
+}
+
+uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz) {
+    static const uintptr_t candidates[] = {0xDC, 0xEC, 0x100, 0x120, 0x2E4, 0x2C4, 0x304, 0x324, 0xBC};
+    for (uintptr_t off : candidates) {
+        Mat4 mat{};
+        if (!readMem(nativeCam + off, mat)) continue;
+        float nx = 0, ny = 0;
+        if (projectWorld(mat, hx, hy, hz, nx, ny)) {
+            if (nx > 0.15f && nx < 0.85f && ny > 0.15f && ny < 0.85f) {
+                return off;
+            }
+        }
+    }
+    return 0;
+}
+
+struct HeroInfo {
+    uintptr_t actor;
+    int32_t camp;
+    float x, y, z;
+};
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) return 1;
+    g_pid = atoi(argv[1]);
+    if (g_pid <= 0) return 1;
+
+    pthread_t bt{};
+    pthread_create(&bt, nullptr, bridgeThread, nullptr);
+    pthread_detach(bt);
+
+    char memPath[64];
+    snprintf(memPath, sizeof(memPath), "/proc/%d/mem", g_pid);
+    g_memFd = open(memPath, O_RDWR);
+    if (g_memFd < 0) {
+        g_memFd = open(memPath, O_RDONLY);
+        sendBridgeLine("LOG:[ExtReader WARN] /proc/pid/mem opened read-only");
+    }
+    if (g_memFd < 0) {
+        sendBridgeLine("LOG:[ExtReader ERR] Cannot open /proc/pid/mem");
+        return 1;
+    }
+
+    uintptr_t il2cppBase = 0;
+    for (int i = 0; i < 60; i++) {
+        il2cppBase = findLibIl2cppBase(g_pid);
+        if (il2cppBase != 0) break;
+        usleep(250000);
+    }
+    if (!il2cppBase) {
+        sendBridgeLine("LOG:[ExtReader ERR] libil2cpp.so not found");
+        return 1;
+    }
+
+    bool loggedRoot = false;
+    bool loggedMatch = false;
+    uintptr_t vpOffset = 0;
+
+    while (true) {
+        usleep(16667); // ~60 Hz
+
+        uintptr_t kf = readMonoSingleton(il2cppBase, OFF_KYRIOS_SLOT);
+        uintptr_t camSys = readMonoSingleton(il2cppBase, OFF_CAMERASYS_SLOT);
+        if (!kf) {
+            loggedMatch = false;
+            continue;
+        }
+
+        if (!loggedRoot) {
+            loggedRoot = true;
+            char b[112];
+            snprintf(b, sizeof(b), "LOG:[ExtReader] Kyrios=0x%lx CamSys=0x%lx",
+                     static_cast<unsigned long>(kf), static_cast<unsigned long>(camSys));
+            sendBridgeLine(b);
+        }
+
+        uintptr_t gpc = 0, playerList = 0, items = 0;
+        int32_t count = 0;
+        uint32_t hostId = 0;
+        if (!readMem(kf + OFF_KF_PLAYER_CENTER, gpc) || !gpc) {
+            loggedMatch = false;
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+        readMem(gpc + OFF_GPC_HOST_PLAYER_ID, hostId);
+        if (!readMem(gpc + OFF_GPC_PLAYER_LIST, playerList) || !playerList) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+        if (!readMem(playerList + 0x10, items) || !items) continue;
+        if (!readMem(playerList + 0x18, count) || count <= 0 || count > 20) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+
+        int32_t hostCamp = 0;
+        float hx = 0, hy = 0, hz = 0;
+        bool hasHost = false;
+        std::vector<HeroInfo> heroes;
+        heroes.reserve(count);
+
+        for (int32_t i = 0; i < count; i++) {
+            uintptr_t player = 0;
+            if (!readMem(items + 0x20 + static_cast<uintptr_t>(i) * 8, player) || !player) continue;
+            uint32_t pid = 0;
+            int32_t camp = 0;
+            uintptr_t actor = 0;
+            readMem(player + OFF_PLAYER_ID, pid);
+            readMem(player + OFF_PLAYER_CAMP, camp);
+            readMem(player + OFF_PLAYER_CAPTAIN, actor);
+            if (!actor) continue;
+
+            int32_t vx = 0, vy = 0, vz = 0;
+            readMem(actor + OFF_ACTOR_LOCATION + 0, vx);
+            readMem(actor + OFF_ACTOR_LOCATION + 4, vy);
+            readMem(actor + OFF_ACTOR_LOCATION + 8, vz);
+            float fx = static_cast<float>(vx) * 0.001f;
+            float fy = static_cast<float>(vy) * 0.001f;
+            float fz = static_cast<float>(vz) * 0.001f;
+
+            if (pid == hostId && hostId != 0) {
+                hostCamp = camp;
+                hx = fx; hy = fy; hz = fz;
+                hasHost = true;
+            }
+            heroes.push_back({actor, camp, fx, fy, fz});
+        }
+
+        if (heroes.empty()) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+
+        bool maphack = cfgBool("MAPHACK", true);
+        if (maphack && hasHost) {
+            uint8_t one = 1;
+            for (const auto& h : heroes) {
+                if (h.camp != hostCamp) {
+                    uint8_t vis = 0, fvis = 0;
+                    if (readMem(h.actor + OFF_ACTOR_BVISIBLE, vis) && vis == 0) {
+                        writeMem(h.actor + OFF_ACTOR_BVISIBLE, one);
+                    }
+                    if (readMem(h.actor + OFF_ACTOR_FORCE_VIS, fvis) && fvis == 0) {
+                        writeMem(h.actor + OFF_ACTOR_FORCE_VIS, one);
+                    }
+                }
+            }
+        }
+
+        if (!cfgBool("ESP_OVERLAY", true) || !camSys) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+
+        uintptr_t mainCam = 0, nativeCam = 0;
+        if (!readMem(camSys + OFF_CAMSYS_MAIN_CAM, mainCam) || !mainCam ||
+            !readMem(mainCam + 0x10, nativeCam) || !nativeCam) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+
+        if (vpOffset == 0 && hasHost) {
+            vpOffset = findViewProjOffset(nativeCam, hx, hy, hz);
+        }
+        if (!loggedMatch && hasHost) {
+            loggedMatch = true;
+            char b[128];
+            snprintf(b, sizeof(b), "LOG:[ExtReader] Match camp=%d heroes=%zu vpOff=0x%lx",
+                     hostCamp, heroes.size(), static_cast<unsigned long>(vpOffset));
+            sendBridgeLine(b);
+        }
+        if (vpOffset == 0) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+
+        Mat4 vp{};
+        if (!readMem(nativeCam + vpOffset, vp)) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+
+        bool skipTeam = cfgBool("ESP_SKIP_TEAM", true);
+        float maxDist = cfgFloat("ESP_MAX_DISTANCE", 200.0f);
+
+        std::string out = "ESP:[";
+        bool first = true;
+        char item[200];
+        for (const auto& h : heroes) {
+            if (skipTeam && hasHost && h.camp == hostCamp) continue;
+            float dx = h.x - hx, dy = h.y - hy, dz = h.z - hz;
+            float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+            if (hasHost && dist > maxDist) continue;
+
+            float fx = 0, fy = 0, hxScreen = 0, hyScreen = 0;
+            if (!projectWorld(vp, h.x, h.y, h.z, fx, fy)) continue;
+            if (!projectWorld(vp, h.x, h.y + 2.0f, h.z, hxScreen, hyScreen)) continue;
+
+            float boxH = fabsf(fy - hyScreen);
+            if (boxH < 0.05f) boxH = 0.05f;
+            if (boxH > 0.30f) boxH = 0.30f;
+            float boxW = boxH * 0.55f;
+            float cy = (fy + hyScreen) * 0.5f;
+
+            if (fx >= -0.1f && fx <= 1.1f && cy >= -0.1f && cy <= 1.1f) {
+                const char* col = (hasHost && h.camp == hostCamp) ? "#38BDF8" : "#EF4444";
+                int n = snprintf(item, sizeof(item),
+                    "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"color\":\"%s\",\"label\":\"Enemy [%dm]\"}",
+                    first ? "" : ",", fx, cy, boxW, boxH, col, static_cast<int>(dist));
+                if (n > 0) out.append(item, n);
+                first = false;
+            }
+        }
+        out.push_back(']');
+        sendBridgeLine(out);
+    }
+    return 0;
+}
