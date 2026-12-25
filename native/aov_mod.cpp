@@ -270,9 +270,11 @@ int main(int argc, char** argv) {
     bool loggedRoot = false;
     bool loggedMatch = false;
     uintptr_t vpOffset = 0;
+    uint32_t diagTicks = 0;
 
     while (true) {
         usleep(16667); // ~60 Hz
+        diagTicks++;
 
         uintptr_t kf = readMonoSingleton(il2cppBase, OFF_KYRIOS_SLOT);
         uintptr_t camSys = readMonoSingleton(il2cppBase, OFF_CAMERASYS_SLOT);
@@ -281,29 +283,39 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        if (!loggedRoot) {
-            loggedRoot = true;
-            char b[112];
-            snprintf(b, sizeof(b), "LOG:[ExtReader] Kyrios=0x%lx CamSys=0x%lx",
-                     static_cast<unsigned long>(kf), static_cast<unsigned long>(camSys));
-            sendBridgeLine(b);
-        }
-
         uintptr_t gpc = 0, playerList = 0, items = 0;
         int32_t count = 0;
         uint32_t hostId = 0;
-        if (!readMem(kf + OFF_KF_PLAYER_CENTER, gpc) || !gpc) {
+        readMem(kf + OFF_KF_PLAYER_CENTER, gpc);
+        if (gpc) {
+            readMem(gpc + OFF_GPC_HOST_PLAYER_ID, hostId);
+            if (readMem(gpc + OFF_GPC_PLAYER_LIST, playerList) && playerList) {
+                readMem(playerList + 0x10, items);
+                readMem(playerList + 0x18, count);
+            }
+        }
+
+        if (!loggedRoot || (!loggedMatch && diagTicks % 300 == 0)) {
+            loggedRoot = true;
+            uintptr_t p0 = 0, a0 = 0;
+            uint32_t pid0 = 0;
+            int32_t c0 = 0;
+            if (items && count > 0 && readMem(items + 0x20, p0) && p0) {
+                readMem(p0 + OFF_PLAYER_ID, pid0);
+                readMem(p0 + OFF_PLAYER_CAMP, c0);
+                readMem(p0 + OFF_PLAYER_CAPTAIN, a0);
+            }
+            char b[160];
+            snprintf(b, sizeof(b),
+                "LOG:[ExtReader] kf=0x%lx cam=0x%lx gpc=0x%lx cnt=%d hid=%u p0=0x%lx(id=%u,c=%d,a=0x%lx)",
+                static_cast<unsigned long>(kf), static_cast<unsigned long>(camSys),
+                static_cast<unsigned long>(gpc), count, hostId,
+                static_cast<unsigned long>(p0), pid0, c0, static_cast<unsigned long>(a0));
+            sendBridgeLine(b);
+        }
+
+        if (!gpc || !playerList || !items || count <= 0 || count > 20) {
             loggedMatch = false;
-            sendBridgeLine("ESP:[]");
-            continue;
-        }
-        readMem(gpc + OFF_GPC_HOST_PLAYER_ID, hostId);
-        if (!readMem(gpc + OFF_GPC_PLAYER_LIST, playerList) || !playerList) {
-            sendBridgeLine("ESP:[]");
-            continue;
-        }
-        if (!readMem(playerList + 0x10, items) || !items) continue;
-        if (!readMem(playerList + 0x18, count) || count <= 0 || count > 20) {
             sendBridgeLine("ESP:[]");
             continue;
         }
