@@ -25,6 +25,11 @@ constexpr uintptr_t OFF_NEEDSCTRL_SLOT       = 0x4728560; // MyPlayerBodyNeedsCo
 constexpr uintptr_t OFF_MONSTERSCTRL_SLOT    = 0x4744090; // MonstersController_TypeInfo
 constexpr uintptr_t OFF_IL2CPP_STATIC        = 0xB8;
 
+// MyPlayerBodyNeedsController & PCFADMCMJKA fields
+constexpr uintptr_t OFF_NEEDS_LPP            = 0x20;
+constexpr uintptr_t OFF_NEEDS_PCF            = 0x28;
+constexpr uintptr_t OFF_PCF_LIVE_OBJ         = 0x50;
+
 // BattleController fields
 constexpr uintptr_t OFF_BC_CAMERA            = 0x48;
 constexpr uintptr_t OFF_BC_CAMERA_ALT        = 0x60;
@@ -296,8 +301,14 @@ int main(int argc, char** argv) {
         uintptr_t needs = readSingleton(il2cppBase, OFF_NEEDSCTRL_SLOT);
 
         uintptr_t player = 0, cam = 0, wpn = 0;
+        if (needs) {
+            uintptr_t pcf = 0;
+            if (readMem(needs + OFF_NEEDS_PCF, pcf) && pcf) {
+                readMem(pcf + OFF_PCF_LIVE_OBJ, player);
+            }
+        }
         if (bc) {
-            readMem(bc + OFF_BC_PLAYER, player);
+            if (!player) readMem(bc + OFF_BC_PLAYER, player);
             if (!player) {
                 uintptr_t pList = 0, pItems = 0;
                 int32_t pCnt = 0;
