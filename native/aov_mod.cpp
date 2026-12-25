@@ -72,18 +72,26 @@ uintptr_t findLibIl2cppBase(int pid) {
     FILE* fp = fopen(path, "r");
     if (!fp) return 0;
     char line[512];
-    uintptr_t base = 0;
+    uintptr_t lastZeroBase = 0;
+    uintptr_t firstBase = 0;
     while (fgets(line, sizeof(line), fp)) {
         if (strstr(line, "libil2cpp.so")) {
-            unsigned long start = 0;
-            if (sscanf(line, "%lx-", &start) == 1) {
-                base = static_cast<uintptr_t>(start);
-                break;
+            unsigned long start = 0, off = 0;
+            char perms[8]{};
+            if (sscanf(line, "%lx-%*lx %7s %lx", &start, perms, &off) == 3) {
+                if (!firstBase) firstBase = static_cast<uintptr_t>(start);
+                if (off == 0) {
+                    lastZeroBase = static_cast<uintptr_t>(start);
+                }
+                if (perms[2] == 'x' && lastZeroBase != 0) {
+                    fclose(fp);
+                    return lastZeroBase;
+                }
             }
         }
     }
     fclose(fp);
-    return base;
+    return lastZeroBase ? lastZeroBase : firstBase;
 }
 
 // Resolve MonoSingleton<T>::_instance from MethodInfo slot
