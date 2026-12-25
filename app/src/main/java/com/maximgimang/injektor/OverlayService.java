@@ -811,6 +811,10 @@ public class OverlayService extends Service {
                 jsConfigMap.put("HP_REGEN_BOOST", "true");
                 jsConfigMap.put("UNLI_GUARDIAN", "true");
                 jsConfigMap.put("LUCK_DROP_BOOST", "true");
+            } else if (scriptPath.toLowerCase().contains("crgame")) {
+                jsConfigMap.put("AUTO_SHOOT_GOAL", "true");
+                jsConfigMap.put("UNLI_STAMINA_SKILL", "true");
+                jsConfigMap.put("ANTI_TACKLE_BALL", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
