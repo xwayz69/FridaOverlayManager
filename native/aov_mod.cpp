@@ -96,13 +96,11 @@ uintptr_t findLibIl2cppBase(int pid) {
 
 // Resolve MonoSingleton<T>::_instance from MethodInfo slot
 uintptr_t readMonoSingleton(uintptr_t il2cppBase, uintptr_t slotOff) {
-    uintptr_t slot = 0, method = 0, klass = 0, rgctx = 0, targetKlass = 0, staticFields = 0, inst = 0;
+    uintptr_t slot = 0, method = 0, klass = 0, staticFields = 0, inst = 0;
     if (!readMem(il2cppBase + slotOff, slot) || !slot) return 0;
     if (!readMem(slot, method) || !method) return 0;
     if (!readMem(method + 0x20, klass) || !klass) return 0;
-    if (!readMem(klass + 0xC0, rgctx) || !rgctx) return 0;
-    if (!readMem(rgctx + 0x28, targetKlass) || !targetKlass) return 0;
-    if (!readMem(targetKlass + OFF_IL2CPP_STATIC, staticFields) || !staticFields) return 0;
+    if (!readMem(klass + OFF_IL2CPP_STATIC, staticFields) || !staticFields) return 0;
     if (!readMem(staticFields + 0x00, inst) || !inst) return 0;
     return inst;
 }
