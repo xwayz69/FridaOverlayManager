@@ -822,6 +822,10 @@ public class OverlayService extends Service {
                 jsConfigMap.put("MAPHACK", "true");
                 jsConfigMap.put("CAM_ZOOM", "true");
                 jsConfigMap.put("CAM_ZOOM_RATE", "1.5");
+            } else if (scriptPath.toLowerCase().contains("hok")) {
+                jsConfigMap.put("MAPHACK", "true");
+                jsConfigMap.put("CAM_ZOOM", "true");
+                jsConfigMap.put("CAM_ZOOM_RATE", "1.5");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
@@ -1053,7 +1057,7 @@ public class OverlayService extends Service {
                     Thread.sleep(200);
 
                     String cmd;
-                    if (scriptPath.toLowerCase().contains("ffmax_ext") || scriptPath.toLowerCase().contains("oxide_ext") || scriptPath.toLowerCase().contains("guardians_ext") || scriptPath.toLowerCase().contains("crgame_ext") || scriptPath.toLowerCase().contains("aov_ext")) {
+                    if (scriptPath.toLowerCase().contains("ffmax_ext") || scriptPath.toLowerCase().contains("oxide_ext") || scriptPath.toLowerCase().contains("guardians_ext") || scriptPath.toLowerCase().contains("crgame_ext") || scriptPath.toLowerCase().contains("aov_ext") || scriptPath.toLowerCase().contains("hok_ext")) {
                         String modSrc = scriptPath;
                         if (scriptPath.startsWith("asset://")) {
                             String assetName = scriptPath.substring(8);

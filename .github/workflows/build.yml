@@ -67,6 +67,16 @@ jobs:
             -o app/src/main/assets/libmod_aov_ext.so
           ls -lh app/src/main/assets/libmod_aov_ext.so
 
+      - name: Build libmod_hok_ext.so
+        run: |
+          NDK_BIN="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK_BIN/aarch64-linux-android24-clang++" -pie -fPIE -O2 -std=c++17 -static-libstdc++ \
+            -ffunction-sections -fdata-sections -w \
+            -Wl,--gc-sections,--strip-all \
+            native/hok_mod.cpp \
+            -o app/src/main/assets/libmod_hok_ext.so
+          ls -lh app/src/main/assets/libmod_hok_ext.so
+
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
 
