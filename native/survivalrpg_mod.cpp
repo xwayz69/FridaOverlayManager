@@ -1,5 +1,5 @@
 #include <arpa/inet.h>
-#include <dlfcn.h>
+#include <fcntl.h>
 #include <math.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -10,73 +10,102 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include <atomic>
 #include <mutex>
 #include <string>
 #include <unordered_map>
-
-#include "Dobby/dobby.h"
+#include <vector>
 
 namespace {
 
 constexpr int BRIDGE_PORT = 27055;
 
-// com.action.survival.craft.rpg ARM64 offsets (from com.action.survival.craft.rpg_dump.cs)
-constexpr uintptr_t OFF_CAMERA_GET_MAIN            = 0x421CB30;
-constexpr uintptr_t OFF_CAMERA_W2S_INJECTED        = 0x421C2BC;
-constexpr uintptr_t OFF_COMPONENT_GET_TRANSFORM    = 0x425176C;
-constexpr uintptr_t OFF_TRANSFORM_GET_POS_INJECTED = 0x4261F40;
-constexpr uintptr_t OFF_SCREEN_GET_WIDTH           = 0x4225DDC;
-constexpr uintptr_t OFF_SCREEN_GET_HEIGHT          = 0x4225E04;
+// com.action.survival.craft.rpg ARM64 offsets (from com.action.survival.craft.rpg_dump)
+constexpr uintptr_t OFF_BATTLECTRL_SLOT      = 0x4726908; // BattleController_TypeInfo
+constexpr uintptr_t OFF_NEEDSCTRL_SLOT       = 0x4728560; // MyPlayerBodyNeedsController_TypeInfo
+constexpr uintptr_t OFF_MONSTERSCTRL_SLOT    = 0x4744090; // MonstersController_TypeInfo
+constexpr uintptr_t OFF_IL2CPP_STATIC        = 0xB8;
 
-constexpr uintptr_t OFF_PLAYER_UPDATE              = 0x24A1580;
-constexpr uintptr_t OFF_MONSTERS_CTRL_GET          = 0x2168B48;
-constexpr uintptr_t OFF_LIVE_GET_IS_DEAD           = 0x22D2194;
-constexpr uintptr_t OFF_LIVE_TAKE_DAMAGE           = 0x22CF004;
+// BattleController fields
+constexpr uintptr_t OFF_BC_CAMERA            = 0x48;
+constexpr uintptr_t OFF_BC_PLAYER            = 0x90;
 
-constexpr uintptr_t OFF_CHEST_FAST_LOOT            = 0x1FEFB7C;
-constexpr uintptr_t OFF_CACHE_FAST_LOOT            = 0x223C818;
-constexpr uintptr_t OFF_CHESTDATA_FAST_LOOT        = 0x3C53AB8;
+// MonstersController fields
+constexpr uintptr_t OFF_MC_LIST              = 0x20; // List<MonsterObject>
 
-constexpr uintptr_t OFF_NEEDS_GET                  = 0x1F5A72C;
-constexpr uintptr_t OFF_NEEDS_RESET_ALL            = 0x1F5A384;
-constexpr uintptr_t OFF_NEEDS_REMOVE_VALUE         = 0x1F5AFE4;
+// BattleObject / LiveObject / PlayerObject fields
+constexpr uintptr_t OFF_BO_NET_X             = 0x24;
+constexpr uintptr_t OFF_BO_NET_Y             = 0x28;
+constexpr uintptr_t OFF_LO_ATTACK_DATA       = 0x100; // AttackStorageData
+constexpr uintptr_t OFF_PO_WEAPON_DATA       = 0x2F0; // WeaponStorageData
 
-constexpr uintptr_t OFF_WEAPON_DURAB_DMG           = 0x3C58DE8;
-constexpr uintptr_t OFF_WEAPON_SUB_DURAB_DMG       = 0x1DB89A4;
-constexpr uintptr_t OFF_LEFTHAND_DURAB_DMG         = 0x3C54808;
+// WeaponStorageData fields
+constexpr uintptr_t OFF_WPN_MIN_DMG          = 0x58;
+constexpr uintptr_t OFF_WPN_MAX_DMG          = 0x5C;
+constexpr uintptr_t OFF_WPN_DURABILITY       = 0x68;
+constexpr uintptr_t OFF_WPN_SELF_DURAB_DMG   = 0x6C;
 
-constexpr uintptr_t OFF_STAMINA_RECOVERY_COST      = 0x23CAD00;
+// AttackStorageData fields
+constexpr uintptr_t OFF_ATK_DMG_ADD_MOD      = 0x34;
 
-struct Vec3 { float x, y, z; };
+int g_pid = 0;
+int g_memFd = -1;
 
-// 24-byte struct matching KGPCAOGNAEB return layout on ARM64
-struct TakeDamageResult {
-    float f0;
-    float f1;
-    bool b0;
-    uint8_t pad0[3];
-    float f2;
-    float f3;
-    bool b1;
-    uint8_t pad1[3];
-};
+inline uintptr_t untagPtr(uintptr_t addr) {
+    return addr & 0x00FFFFFFFFFFFFFFULL;
+}
 
-uintptr_t g_il2cppBase = 0;
-void* g_localPlayer = nullptr;
-std::atomic<bool> g_needResetNeeds{false};
+template <typename T>
+bool readMem(uintptr_t addr, T& out) {
+    uintptr_t clean = untagPtr(addr);
+    if (g_memFd < 0 || clean < 0x10000000ULL || clean > 0x0000800000000000ULL) return false;
+    return pread64(g_memFd, &out, sizeof(T), static_cast<off64_t>(clean)) == sizeof(T);
+}
+
+template <typename T>
+bool writeMem(uintptr_t addr, const T& val) {
+    uintptr_t clean = untagPtr(addr);
+    if (g_memFd < 0 || clean < 0x10000000ULL || clean > 0x0000800000000000ULL) return false;
+    return pwrite64(g_memFd, &val, sizeof(T), static_cast<off64_t>(clean)) == sizeof(T);
+}
+
+uintptr_t findLibIl2cppBase(int pid) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/maps", pid);
+    FILE* fp = fopen(path, "r");
+    if (!fp) return 0;
+    char line[512];
+    uintptr_t lastZeroBase = 0;
+    uintptr_t firstBase = 0;
+    while (fgets(line, sizeof(line), fp)) {
+        if (!strstr(line, "libil2cpp.so")) continue;
+        uintptr_t start = 0, end = 0, offset = 0;
+        char perms[8] = {};
+        if (sscanf(line, "%lx-%lx %7s %lx", &start, &end, perms, &offset) == 4) {
+            if (firstBase == 0) firstBase = start;
+            if (offset == 0) lastZeroBase = start;
+        }
+    }
+    fclose(fp);
+    return lastZeroBase ? lastZeroBase : firstBase;
+}
+
+uintptr_t readSingleton(uintptr_t il2cppBase, uintptr_t slotRva) {
+    uintptr_t klass = 0;
+    if (!readMem(il2cppBase + slotRva, klass) || !klass) return 0;
+    uintptr_t sf = 0;
+    if (!readMem(klass + OFF_IL2CPP_STATIC, sf) || !sf) return 0;
+    uintptr_t inst = 0;
+    readMem(sf, inst);
+    return inst;
+}
 
 std::mutex g_cfgMutex;
 std::unordered_map<std::string, std::string> g_cfg = {
     {"ESP_OVERLAY", "true"},
     {"ESP_MAX_DISTANCE", "100.0"},
-    {"FAST_LOOT", "true"},
     {"MULTIDMG", "true"},
     {"DAMAGE_MULT", "10.0"},
-    {"GOD_MODE", "true"},
-    {"UNLI_HUNGER_THIRST", "true"},
     {"UNLI_DURABLE", "true"},
-    {"UNLI_STAMINA", "true"},
 };
 
 bool cfgBool(const char* key, bool defVal) {
@@ -108,13 +137,8 @@ void handleBridgeCommand(const std::string& line) {
         std::string rest = line.substr(8);
         size_t eq = rest.find('=');
         if (eq != std::string::npos) {
-            std::string k = rest.substr(0, eq);
-            std::string v = rest.substr(eq + 1);
             std::lock_guard<std::mutex> lk(g_cfgMutex);
-            g_cfg[k] = v;
-            if (k == "UNLI_HUNGER_THIRST" && (v == "true" || v == "1")) {
-                g_needResetNeeds.store(true);
-            }
+            g_cfg[rest.substr(0, eq)] = rest.substr(eq + 1);
         }
     } else if (line.rfind("CMD:BATCH:", 0) == 0) {
         std::string rest = line.substr(10);
@@ -130,6 +154,8 @@ void handleBridgeCommand(const std::string& line) {
             if (semi == std::string::npos) break;
             pos = semi + 1;
         }
+    } else if (line == "CMD:STOP") {
+        _exit(0);
     }
 }
 
@@ -146,7 +172,7 @@ void* bridgeThread(void*) {
                     std::lock_guard<std::mutex> lk(g_sockMutex);
                     g_sockFd = fd;
                 }
-                sendBridgeLine("LOG:[SurvivalMod] Connected (libmod_survivalrpg.so)");
+                sendBridgeLine("LOG:[ExtReader] Connected (Survival RPG no-inject)");
                 char buf[2048];
                 std::string pending;
                 while (true) {
@@ -173,286 +199,226 @@ void* bridgeThread(void*) {
     return nullptr;
 }
 
-template <typename T>
-inline T safeRead(uintptr_t addr) {
-    if (addr < 0x10000000ULL || addr > 0x0000800000000000ULL) return T{};
-    return *reinterpret_cast<T*>(addr);
+struct Mat4 { float m[16]; };
+
+bool projectWorld(const Mat4& vp, float x, float y, float z, float& outNx, float& outNy) {
+    float w = vp.m[3] * x + vp.m[7] * y + vp.m[11] * z + vp.m[15];
+    if (w < 0.1f) return false;
+    float cx = vp.m[0] * x + vp.m[4] * y + vp.m[8] * z + vp.m[12];
+    float cy = vp.m[1] * x + vp.m[5] * y + vp.m[9] * z + vp.m[13];
+    float ndcX = cx / w;
+    float ndcY = cy / w;
+    if (!isfinite(ndcX) || !isfinite(ndcY)) return false;
+    outNx = (ndcX + 1.0f) * 0.5f;
+    outNy = (1.0f - ndcY) * 0.5f;
+    return true;
 }
 
-// Function pointers into libil2cpp.so
-using FnGetMainCam   = void* (*)();
-using FnW2SInjected  = void (*)(void* cam, const Vec3* pos, int eye, Vec3* out);
-using FnGetTransform = void* (*)(void* comp);
-using FnGetPosInj    = void (*)(void* trans, Vec3* out);
-using FnScreenInt    = int (*)();
-using FnGetMonsters  = void* (*)();
-using FnIsDead       = bool (*)(void* liveObj);
-using FnNeedsGet     = void* (*)();
-using FnNeedsReset   = void (*)(void* needsCtrl);
-
-FnGetMainCam   fn_getMainCam   = nullptr;
-FnW2SInjected  fn_w2sInj       = nullptr;
-FnGetTransform fn_getTransform = nullptr;
-FnGetPosInj    fn_getPosInj    = nullptr;
-FnScreenInt    fn_screenW      = nullptr;
-FnScreenInt    fn_screenH      = nullptr;
-FnGetMonsters  fn_getMonsters  = nullptr;
-FnIsDead       fn_isDead       = nullptr;
-FnNeedsGet     fn_needsGet     = nullptr;
-FnNeedsReset   fn_needsReset   = nullptr;
-
-// Original hooked functions
-void (*orig_PlayerUpdate)(void* self) = nullptr;
-TakeDamageResult (*orig_TakeDamage)(void* self, float dmg, Vec3 dir, void* attacker, bool opm, int type, float mdm, bool ahc) = nullptr;
-bool (*orig_ChestFastLoot)(void* self) = nullptr;
-bool (*orig_CacheFastLoot)(void* self) = nullptr;
-bool (*orig_ChestDataFastLoot)(void* self) = nullptr;
-void (*orig_RemoveNeedValue)(void* self, int needType, float val) = nullptr;
-int (*orig_WeaponDurab)(void* self) = nullptr;
-int (*orig_WeaponSubDurab)(void* self) = nullptr;
-int (*orig_LeftHandDurab)(void* self) = nullptr;
-int (*orig_StaminaCost)(void* self) = nullptr;
-
-uint32_t g_frameTick = 0;
-
-void hook_PlayerUpdate(void* self) {
-    g_localPlayer = self;
-    orig_PlayerUpdate(self);
-
-    g_frameTick++;
-    if (g_needResetNeeds.exchange(false) && fn_needsGet && fn_needsReset) {
-        void* needs = fn_needsGet();
-        if (needs) fn_needsReset(needs);
-    }
-
-    // Throttle ESP updates to ~20 Hz (every 3 frames)
-    if (g_frameTick % 3 != 0) return;
-
-    if (!cfgBool("ESP_OVERLAY", true)) {
-        sendBridgeLine("ESP:[]");
-        return;
-    }
-
-    if (!fn_getMainCam || !fn_w2sInj || !fn_getTransform || !fn_getPosInj ||
-        !fn_screenW || !fn_screenH || !fn_getMonsters) {
-        return;
-    }
-
-    void* cam = fn_getMainCam();
-    void* mc = fn_getMonsters();
-    if (!cam || !mc) {
-        sendBridgeLine("ESP:[]");
-        return;
-    }
-
-    int sw = fn_screenW();
-    int sh = fn_screenH();
-    if (sw <= 0 || sh <= 0) return;
-
-    void* pTrans = fn_getTransform(self);
-    if (!pTrans) return;
-    Vec3 pPos{};
-    fn_getPosInj(pTrans, &pPos);
-
-    // MonstersController.MNODGILPIKO at +0x20 (List<MonsterObject>)
-    uintptr_t listPtr = safeRead<uintptr_t>(reinterpret_cast<uintptr_t>(mc) + 0x20);
-    if (!listPtr) {
-        sendBridgeLine("ESP:[]");
-        return;
-    }
-    uintptr_t items = safeRead<uintptr_t>(listPtr + 0x10);
-    int32_t count = safeRead<int32_t>(listPtr + 0x18);
-    if (!items || count <= 0 || count > 256) {
-        sendBridgeLine("ESP:[]");
-        return;
-    }
-
-    float maxDist = cfgFloat("ESP_MAX_DISTANCE", 100.0f);
-    std::string out = "ESP:[";
-    bool first = true;
-    char item[192];
-
-    for (int32_t i = 0; i < count; i++) {
-        void* mon = reinterpret_cast<void*>(safeRead<uintptr_t>(items + 0x20 + static_cast<uintptr_t>(i) * 8));
-        if (!mon || mon == self) continue;
-        if (fn_isDead && fn_isDead(mon)) continue;
-
-        void* mTrans = fn_getTransform(mon);
-        if (!mTrans) continue;
-        Vec3 mPos{};
-        fn_getPosInj(mTrans, &mPos);
-
-        float dx = mPos.x - pPos.x;
-        float dy = mPos.y - pPos.y;
-        float dz = mPos.z - pPos.z;
-        float dist = sqrtf(dx * dx + dy * dy + dz * dz);
-        if (dist > maxDist) continue;
-
-        Vec3 feetScr{}, headPos{mPos.x, mPos.y + 1.8f, mPos.z}, headScr{};
-        fn_w2sInj(cam, &mPos, 2, &feetScr);
-        fn_w2sInj(cam, &headPos, 2, &headScr);
-        if (feetScr.z <= 0.1f || headScr.z <= 0.1f) continue;
-
-        float fx = feetScr.x / static_cast<float>(sw);
-        float fy = 1.0f - (feetScr.y / static_cast<float>(sh));
-        float hy = 1.0f - (headScr.y / static_cast<float>(sh));
-        float boxH = fabsf(fy - hy);
-        if (boxH < 0.04f) boxH = 0.04f;
-        if (boxH > 0.35f) boxH = 0.35f;
-        float boxW = boxH * 0.55f;
-        float cy = (fy + hy) * 0.5f;
-
-        if (fx >= -0.2f && fx <= 1.2f && cy >= -0.2f && cy <= 1.2f) {
-            int n = snprintf(item, sizeof(item),
-                "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"color\":\"#EF4444\",\"label\":\"Enemy [%dm]\"}",
-                first ? "" : ",", fx, cy, boxW, boxH, static_cast<int>(dist));
-            if (n > 0) out.append(item, n);
-            first = false;
+uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz) {
+    if (!nativeCam || (fabsf(hx) < 0.01f && fabsf(hz) < 0.01f)) return 0;
+    for (uintptr_t off = 0x40; off <= 0x480; off += 4) {
+        Mat4 mat{};
+        if (!readMem(nativeCam + off, mat)) continue;
+        if (fabsf(mat.m[3]) < 1e-4f && fabsf(mat.m[7]) < 1e-4f && fabsf(mat.m[11]) < 1e-4f) continue;
+        float fx = 0, fy = 0, hxs = 0, hys = 0;
+        if (!projectWorld(mat, hx, hy, hz, fx, fy) ||
+            !projectWorld(mat, hx, hy + 1.8f, hz, hxs, hys)) continue;
+        if (fx < 0.25f || fx > 0.75f || fy < 0.25f || fy > 0.80f) continue;
+        if (hys >= fy - 0.015f || (fy - hys) > 0.30f || fabsf(hxs - fx) > 0.10f) continue;
+        float x10 = 0, y10 = 0, z10x = 0, z10y = 0;
+        if (!projectWorld(mat, hx + 5.0f, hy, hz, x10, y10) ||
+            !projectWorld(mat, hx, hy, hz + 5.0f, z10x, z10y)) continue;
+        float dx1 = x10 - fx, dy1 = y10 - fy;
+        float dx2 = z10x - fx, dy2 = z10y - fy;
+        float d1 = sqrtf(dx1 * dx1 + dy1 * dy1);
+        float d2 = sqrtf(dx2 * dx2 + dy2 * dy2);
+        if (d1 > 0.05f && d1 < 0.85f && d2 > 0.05f && d2 < 0.85f && fabsf(dx1 * dy2 - dy1 * dx2) > 0.005f) {
+            return off;
         }
     }
-    out.push_back(']');
-    sendBridgeLine(out);
-}
-
-TakeDamageResult hook_TakeDamage(void* self, float dmg, Vec3 dir, void* attacker, bool opm, int type, float mdm, bool ahc) {
-    if (self && self == g_localPlayer && cfgBool("GOD_MODE", true)) {
-        return TakeDamageResult{};
-    }
-    if (attacker && attacker == g_localPlayer && self != g_localPlayer && cfgBool("MULTIDMG", true)) {
-        float mult = cfgFloat("DAMAGE_MULT", 10.0f);
-        if (mult < 1.0f) mult = 1.0f;
-        dmg *= mult;
-    }
-    return orig_TakeDamage(self, dmg, dir, attacker, opm, type, mdm, ahc);
-}
-
-bool hook_ChestFastLoot(void* self) {
-    if (cfgBool("FAST_LOOT", true)) return true;
-    return orig_ChestFastLoot(self);
-}
-
-bool hook_CacheFastLoot(void* self) {
-    if (cfgBool("FAST_LOOT", true)) return true;
-    return orig_CacheFastLoot(self);
-}
-
-bool hook_ChestDataFastLoot(void* self) {
-    if (cfgBool("FAST_LOOT", true)) return true;
-    return orig_ChestDataFastLoot(self);
-}
-
-void hook_RemoveNeedValue(void* self, int needType, float val) {
-    if (cfgBool("UNLI_HUNGER_THIRST", true)) return;
-    orig_RemoveNeedValue(self, needType, val);
-}
-
-int hook_WeaponDurab(void* self) {
-    if (cfgBool("UNLI_DURABLE", true)) return 0;
-    return orig_WeaponDurab(self);
-}
-
-int hook_WeaponSubDurab(void* self) {
-    if (cfgBool("UNLI_DURABLE", true)) return 0;
-    return orig_WeaponSubDurab(self);
-}
-
-int hook_LeftHandDurab(void* self) {
-    if (cfgBool("UNLI_DURABLE", true)) return 0;
-    return orig_LeftHandDurab(self);
-}
-
-int hook_StaminaCost(void* self) {
-    if (cfgBool("UNLI_STAMINA", true)) return 0;
-    return orig_StaminaCost(self);
-}
-
-uintptr_t findLibIl2cppBase() {
-    FILE* fp = fopen("/proc/self/maps", "r");
-    if (!fp) return 0;
-    char line[512];
-    uintptr_t base = 0;
-    while (fgets(line, sizeof(line), fp)) {
-        if (strstr(line, "libil2cpp.so")) {
-            unsigned long start = 0;
-            if (sscanf(line, "%lx-", &start) == 1) {
-                base = static_cast<uintptr_t>(start);
-                break;
-            }
-        }
-    }
-    fclose(fp);
-    return base;
-}
-
-void* initThread(void*) {
-    for (int i = 0; i < 60; i++) {
-        g_il2cppBase = findLibIl2cppBase();
-        if (g_il2cppBase != 0) break;
-        usleep(250000);
-    }
-    if (!g_il2cppBase) {
-        sendBridgeLine("LOG:[SurvivalMod ERR] libil2cpp.so not found");
-        return nullptr;
-    }
-
-    sleep(2);
-
-    fn_getMainCam   = reinterpret_cast<FnGetMainCam>(g_il2cppBase + OFF_CAMERA_GET_MAIN);
-    fn_w2sInj       = reinterpret_cast<FnW2SInjected>(g_il2cppBase + OFF_CAMERA_W2S_INJECTED);
-    fn_getTransform = reinterpret_cast<FnGetTransform>(g_il2cppBase + OFF_COMPONENT_GET_TRANSFORM);
-    fn_getPosInj    = reinterpret_cast<FnGetPosInj>(g_il2cppBase + OFF_TRANSFORM_GET_POS_INJECTED);
-    fn_screenW      = reinterpret_cast<FnScreenInt>(g_il2cppBase + OFF_SCREEN_GET_WIDTH);
-    fn_screenH      = reinterpret_cast<FnScreenInt>(g_il2cppBase + OFF_SCREEN_GET_HEIGHT);
-    fn_getMonsters  = reinterpret_cast<FnGetMonsters>(g_il2cppBase + OFF_MONSTERS_CTRL_GET);
-    fn_isDead       = reinterpret_cast<FnIsDead>(g_il2cppBase + OFF_LIVE_GET_IS_DEAD);
-    fn_needsGet     = reinterpret_cast<FnNeedsGet>(g_il2cppBase + OFF_NEEDS_GET);
-    fn_needsReset   = reinterpret_cast<FnNeedsReset>(g_il2cppBase + OFF_NEEDS_RESET_ALL);
-
-    DobbyHook(reinterpret_cast<void*>(g_il2cppBase + OFF_PLAYER_UPDATE),
-              reinterpret_cast<void*>(hook_PlayerUpdate),
-              reinterpret_cast<void**>(&orig_PlayerUpdate));
-    DobbyHook(reinterpret_cast<void*>(g_il2cppBase + OFF_LIVE_TAKE_DAMAGE),
-              reinterpret_cast<void*>(hook_TakeDamage),
-              reinterpret_cast<void**>(&orig_TakeDamage));
-    DobbyHook(reinterpret_cast<void*>(g_il2cppBase + OFF_CHEST_FAST_LOOT),
-              reinterpret_cast<void*>(hook_ChestFastLoot),
-              reinterpret_cast<void**>(&orig_ChestFastLoot));
-    DobbyHook(reinterpret_cast<void*>(g_il2cppBase + OFF_CACHE_FAST_LOOT),
-              reinterpret_cast<void*>(hook_CacheFastLoot),
-              reinterpret_cast<void**>(&orig_CacheFastLoot));
-    DobbyHook(reinterpret_cast<void*>(g_il2cppBase + OFF_CHESTDATA_FAST_LOOT),
-              reinterpret_cast<void*>(hook_ChestDataFastLoot),
-              reinterpret_cast<void**>(&orig_ChestDataFastLoot));
-    DobbyHook(reinterpret_cast<void*>(g_il2cppBase + OFF_NEEDS_REMOVE_VALUE),
-              reinterpret_cast<void*>(hook_RemoveNeedValue),
-              reinterpret_cast<void**>(&orig_RemoveNeedValue));
-    DobbyHook(reinterpret_cast<void*>(g_il2cppBase + OFF_WEAPON_DURAB_DMG),
-              reinterpret_cast<void*>(hook_WeaponDurab),
-              reinterpret_cast<void**>(&orig_WeaponDurab));
-    DobbyHook(reinterpret_cast<void*>(g_il2cppBase + OFF_WEAPON_SUB_DURAB_DMG),
-              reinterpret_cast<void*>(hook_WeaponSubDurab),
-              reinterpret_cast<void**>(&orig_WeaponSubDurab));
-    DobbyHook(reinterpret_cast<void*>(g_il2cppBase + OFF_LEFTHAND_DURAB_DMG),
-              reinterpret_cast<void*>(hook_LeftHandDurab),
-              reinterpret_cast<void**>(&orig_LeftHandDurab));
-    DobbyHook(reinterpret_cast<void*>(g_il2cppBase + OFF_STAMINA_RECOVERY_COST),
-              reinterpret_cast<void*>(hook_StaminaCost),
-              reinterpret_cast<void**>(&orig_StaminaCost));
-
-    char buf[128];
-    snprintf(buf, sizeof(buf), "LOG:[SurvivalMod] Hooks installed! il2cpp=0x%lx",
-             static_cast<unsigned long>(g_il2cppBase));
-    sendBridgeLine(buf);
-    return nullptr;
+    return 0;
 }
 
 } // namespace
 
-__attribute__((constructor))
-static void onLoad() {
-    pthread_t bt{}, it{};
+int main(int argc, char** argv) {
+    if (argc < 2) return 1;
+    g_pid = atoi(argv[1]);
+    if (g_pid <= 0) return 1;
+
+    pthread_t bt{};
     pthread_create(&bt, nullptr, bridgeThread, nullptr);
     pthread_detach(bt);
-    pthread_create(&it, nullptr, initThread, nullptr);
-    pthread_detach(it);
+
+    char memPath[64];
+    snprintf(memPath, sizeof(memPath), "/proc/%d/mem", g_pid);
+    g_memFd = open(memPath, O_RDWR);
+    if (g_memFd < 0) {
+        g_memFd = open(memPath, O_RDONLY);
+        sendBridgeLine("LOG:[ExtReader WARN] /proc/pid/mem opened read-only");
+    }
+    if (g_memFd < 0) {
+        sendBridgeLine("LOG:[ExtReader ERR] Cannot open /proc/pid/mem");
+        return 1;
+    }
+
+    uintptr_t il2cppBase = 0;
+    for (int i = 0; i < 60; i++) {
+        il2cppBase = findLibIl2cppBase(g_pid);
+        if (il2cppBase != 0) break;
+        usleep(250000);
+    }
+    if (!il2cppBase) {
+        sendBridgeLine("LOG:[ExtReader ERR] libil2cpp.so not found");
+        return 1;
+    }
+
+    bool loggedRoot = false;
+    uint32_t ticks = 0;
+    uintptr_t lastWpn = 0;
+    int32_t baseMinDmg = 0, baseMaxDmg = 0;
+    uintptr_t vpOffset = 0, lastNativeCam = 0;
+
+    while (true) {
+        usleep(33333); // ~30 Hz
+        ticks++;
+
+        uintptr_t bc = readSingleton(il2cppBase, OFF_BATTLECTRL_SLOT);
+        uintptr_t mc = readSingleton(il2cppBase, OFF_MONSTERSCTRL_SLOT);
+        uintptr_t needs = readSingleton(il2cppBase, OFF_NEEDSCTRL_SLOT);
+
+        uintptr_t player = 0, cam = 0, wpn = 0;
+        if (bc) {
+            readMem(bc + OFF_BC_PLAYER, player);
+            readMem(bc + OFF_BC_CAMERA, cam);
+        }
+        if (player) {
+            readMem(player + OFF_PO_WEAPON_DATA, wpn);
+        }
+
+        if (!loggedRoot || (!player && ticks % 150 == 0)) {
+            loggedRoot = true;
+            char b[160];
+            snprintf(b, sizeof(b),
+                "LOG:[ExtReader] base=0x%lx bc=0x%lx mc=0x%lx needs=0x%lx p=0x%lx wpn=0x%lx",
+                static_cast<unsigned long>(il2cppBase), static_cast<unsigned long>(bc),
+                static_cast<unsigned long>(mc), static_cast<unsigned long>(needs),
+                static_cast<unsigned long>(player), static_cast<unsigned long>(wpn));
+            sendBridgeLine(b);
+        }
+
+        if (wpn && wpn != lastWpn) {
+            lastWpn = wpn;
+            readMem(wpn + OFF_WPN_MIN_DMG, baseMinDmg);
+            readMem(wpn + OFF_WPN_MAX_DMG, baseMaxDmg);
+        }
+
+        // Unli Durable
+        if (wpn && cfgBool("UNLI_DURABLE", true)) {
+            int32_t zero = 0;
+            int32_t sd = 0;
+            if (readMem(wpn + OFF_WPN_SELF_DURAB_DMG, sd) && sd != 0) {
+                writeMem(wpn + OFF_WPN_SELF_DURAB_DMG, zero);
+            }
+            int32_t dur = 0;
+            if (readMem(wpn + OFF_WPN_DURABILITY, dur) && dur < 50) {
+                int32_t full = 100;
+                writeMem(wpn + OFF_WPN_DURABILITY, full);
+            }
+        }
+
+        // MultiDmg
+        if (wpn && baseMaxDmg > 0) {
+            float mult = cfgBool("MULTIDMG", true) ? cfgFloat("DAMAGE_MULT", 10.0f) : 1.0f;
+            if (mult < 1.0f) mult = 1.0f;
+            int32_t targetMin = static_cast<int32_t>(baseMinDmg * mult);
+            int32_t targetMax = static_cast<int32_t>(baseMaxDmg * mult);
+            int32_t curMax = 0;
+            if (readMem(wpn + OFF_WPN_MAX_DMG, curMax) && curMax != targetMax) {
+                writeMem(wpn + OFF_WPN_MIN_DMG, targetMin);
+                writeMem(wpn + OFF_WPN_MAX_DMG, targetMax);
+            }
+        }
+
+        // ESP via BattleController.Camera + MonstersController
+        if (!cfgBool("ESP_OVERLAY", true) || !cam || !mc || !player) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+
+        uintptr_t nativeCam = 0;
+        if (!readMem(cam + 0x10, nativeCam) || untagPtr(nativeCam) < 0x10000000ULL) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+        if (nativeCam != lastNativeCam) {
+            lastNativeCam = nativeCam;
+            vpOffset = 0;
+        }
+
+        int32_t pnx = 0, pny = 0;
+        readMem(player + OFF_BO_NET_X, pnx);
+        readMem(player + OFF_BO_NET_Y, pny);
+        float px = static_cast<float>(pnx) * 0.01f;
+        float pz = static_cast<float>(pny) * 0.01f;
+
+        if (vpOffset == 0) {
+            vpOffset = findViewProjOffset(nativeCam, px, 0.0f, pz);
+        }
+        if (vpOffset == 0) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+
+        Mat4 vp{};
+        if (!readMem(nativeCam + vpOffset, vp)) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+
+        uintptr_t listPtr = 0, items = 0;
+        int32_t count = 0;
+        if (!readMem(mc + OFF_MC_LIST, listPtr) || !listPtr ||
+            !readMem(listPtr + 0x10, items) || !items ||
+            !readMem(listPtr + 0x18, count) || count <= 0 || count > 256) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
+
+        float maxDist = cfgFloat("ESP_MAX_DISTANCE", 100.0f);
+        std::string out = "ESP:[";
+        bool first = true;
+        char item[192];
+        for (int32_t i = 0; i < count; i++) {
+            uintptr_t mon = 0;
+            if (!readMem(items + 0x20 + static_cast<uintptr_t>(i) * 8, mon) || !mon || mon == player) continue;
+            int32_t mnx = 0, mny = 0;
+            readMem(mon + OFF_BO_NET_X, mnx);
+            readMem(mon + OFF_BO_NET_Y, mny);
+            float mx = static_cast<float>(mnx) * 0.01f;
+            float mz = static_cast<float>(mny) * 0.01f;
+            float dist = sqrtf((mx - px) * (mx - px) + (mz - pz) * (mz - pz));
+            if (dist > maxDist) continue;
+
+            float fx = 0, fy = 0, hx = 0, hy = 0;
+            if (!projectWorld(vp, mx, 0.0f, mz, fx, fy)) continue;
+            if (!projectWorld(vp, mx, 1.8f, mz, hx, hy)) continue;
+
+            float boxH = fabsf(fy - hy);
+            if (boxH < 0.04f) boxH = 0.04f;
+            if (boxH > 0.35f) boxH = 0.35f;
+            float boxW = boxH * 0.55f;
+            float cy = (fy + hy) * 0.5f;
+            if (fx >= -0.2f && fx <= 1.2f && cy >= -0.2f && cy <= 1.2f) {
+                int n = snprintf(item, sizeof(item),
+                    "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"color\":\"#EF4444\",\"label\":\"Enemy [%dm]\"}",
+                    first ? "" : ",", fx, cy, boxW, boxH, static_cast<int>(dist));
+                if (n > 0) out.append(item, n);
+                first = false;
+            }
+        }
+        out.push_back(']');
+        sendBridgeLine(out);
+    }
+    return 0;
 }

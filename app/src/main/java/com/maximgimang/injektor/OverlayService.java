@@ -829,13 +829,9 @@ public class OverlayService extends Service {
             } else if (scriptPath.toLowerCase().contains("survivalrpg")) {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("ESP_MAX_DISTANCE", "100.0");
-                jsConfigMap.put("FAST_LOOT", "true");
                 jsConfigMap.put("MULTIDMG", "true");
                 jsConfigMap.put("DAMAGE_MULT", "10.0");
-                jsConfigMap.put("GOD_MODE", "true");
-                jsConfigMap.put("UNLI_HUNGER_THIRST", "true");
                 jsConfigMap.put("UNLI_DURABLE", "true");
-                jsConfigMap.put("UNLI_STAMINA", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
@@ -1067,7 +1063,7 @@ public class OverlayService extends Service {
                     Thread.sleep(200);
 
                     String cmd;
-                    if (scriptPath.toLowerCase().contains("ffmax_ext") || scriptPath.toLowerCase().contains("oxide_ext") || scriptPath.toLowerCase().contains("guardians_ext") || scriptPath.toLowerCase().contains("crgame_ext") || scriptPath.toLowerCase().contains("aov_ext") || scriptPath.toLowerCase().contains("hok_ext")) {
+                    if (scriptPath.toLowerCase().contains("ffmax_ext") || scriptPath.toLowerCase().contains("oxide_ext") || scriptPath.toLowerCase().contains("guardians_ext") || scriptPath.toLowerCase().contains("crgame_ext") || scriptPath.toLowerCase().contains("aov_ext") || scriptPath.toLowerCase().contains("hok_ext") || scriptPath.toLowerCase().contains("survivalrpg_ext")) {
                         String modSrc = scriptPath;
                         if (scriptPath.startsWith("asset://")) {
                             String assetName = scriptPath.substring(8);
