@@ -246,6 +246,7 @@ int main(int argc, char** argv) {
     bool loggedRoot = false;
     bool loggedMatch = false;
     uint32_t ticks = 0;
+    uint32_t matchTicks = 0;
 
     while (true) {
         usleep(33333); // ~30 Hz
@@ -286,8 +287,15 @@ int main(int argc, char** argv) {
             sendBridgeLine(b);
         }
 
-        // Camera Zoom via Moba_Camera._additionZoomAmount (only inside active match)
-        if (camSys && hostCamp != 0 && count > 0 && count <= 20) {
+        if (hostCamp != 0 && items && count > 0 && count <= 20) {
+            matchTicks++;
+        } else {
+            matchTicks = 0;
+            loggedMatch = false;
+        }
+
+        // Wait ~3s after match start so intro camera fly-in finishes before writing memory
+        if (matchTicks > 90 && camSys) {
             uintptr_t mobaCam = 0;
             if (readMem(camSys + OFF_CAMSYS_MOBA_CAM, mobaCam) && mobaCam) {
                 float zoomRate = cfgBool("CAM_ZOOM", true) ? cfgFloat("CAM_ZOOM_RATE", 1.5f) : 1.0f;
@@ -304,20 +312,34 @@ int main(int argc, char** argv) {
         }
 
         // Maphack: force visibility on synced enemy hero ActorLinkers
-        if (cfgBool("MAPHACK", true) && hostCamp != 0 && items && count > 0 && count <= 20) {
+        if (cfgBool("MAPHACK", true) && matchTicks > 90) {
+            // Auto-detect PoolObjHandle._handleObj offset (0x20 for 0x18 array header, 0x28 for 0x20 header)
+            uintptr_t elemBase = 0x20;
+            uintptr_t testA = 0, testB = 0;
+            int32_t cA = 0, cB = 0;
+            if (readMem(items + 0x20, testA) && untagPtr(testA) > 0x1000000000ULL &&
+                readMem(testA + OFF_ACTOR_CAMP, cA) && (cA == 1 || cA == 2)) {
+                elemBase = 0x20;
+            } else if (readMem(items + 0x28, testB) && untagPtr(testB) > 0x1000000000ULL &&
+                       readMem(testB + OFF_ACTOR_CAMP, cB) && (cB == 1 || cB == 2)) {
+                elemBase = 0x28;
+            }
+
             if (!loggedMatch) {
                 loggedMatch = true;
-                char b[128];
-                snprintf(b, sizeof(b), "LOG:[ExtReader] Match active camp=%d heroes=%d", hostCamp, count);
+                char b[160];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] Match active camp=%d heroes=%d off=0x%lx a0=0x%lx",
+                         hostCamp, count, static_cast<unsigned long>(elemBase),
+                         static_cast<unsigned long>(elemBase == 0x20 ? testA : testB));
                 sendBridgeLine(b);
             }
             uint8_t one = 1;
             for (int32_t i = 0; i < count; i++) {
                 uintptr_t actor = 0;
-                // PoolObjHandle<ActorLinker> is 16 bytes: _handleSeq (0x00), _handleObj (0x08)
-                if (!readMem(items + 0x20 + static_cast<uintptr_t>(i) * 16, actor) || !actor) continue;
+                if (!readMem(items + elemBase + static_cast<uintptr_t>(i) * 16, actor) ||
+                    untagPtr(actor) < 0x1000000000ULL) continue;
                 int32_t camp = 0;
-                if (!readMem(actor + OFF_ACTOR_CAMP, camp) || camp == hostCamp) continue;
+                if (!readMem(actor + OFF_ACTOR_CAMP, camp) || (camp != 1 && camp != 2) || camp == hostCamp) continue;
 
                 uint8_t lv = 0, mv = 0, av = 0;
                 if (readMem(actor + OFF_ACTOR_LOGIC_VIS, lv) && lv == 0) {
@@ -330,8 +352,6 @@ int main(int argc, char** argv) {
                     writeMem(actor + OFF_ACTOR_AGE_VIS, one);
                 }
             }
-        } else if (count <= 0) {
-            loggedMatch = false;
         }
     }
     return 0;
