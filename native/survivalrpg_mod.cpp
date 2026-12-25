@@ -90,11 +90,13 @@ uintptr_t findLibIl2cppBase(int pid) {
 }
 
 uintptr_t readSingleton(uintptr_t il2cppBase, uintptr_t slotRva, uintptr_t* outKlass = nullptr, uintptr_t* outSf = nullptr) {
+    uintptr_t slotPtr = 0;
+    if (!readMem(il2cppBase + slotRva, slotPtr) || !slotPtr) return 0;
     uintptr_t klass = 0;
-    if (!readMem(il2cppBase + slotRva, klass) || !klass) return 0;
+    if (!readMem(slotPtr, klass) || untagPtr(klass) < 0x10000000ULL) return 0;
     if (outKlass) *outKlass = klass;
     uintptr_t sf = 0;
-    if (!readMem(klass + OFF_IL2CPP_STATIC, sf) || !sf) return 0;
+    if (!readMem(klass + OFF_IL2CPP_STATIC, sf) || untagPtr(sf) < 0x10000000ULL) return 0;
     if (outSf) *outSf = sf;
     uintptr_t inst = 0;
     readMem(sf, inst);
