@@ -216,6 +216,58 @@ void* bridgeThread(void*) {
     return nullptr;
 }
 
+struct Vec3 { float x, y, z; };
+struct Vec4 { float x, y, z, w; };
+struct TrsX {
+    float px, py, pz, pw;
+    float qx, qy, qz, qw;
+    float sx, sy, sz, sw;
+};
+
+bool readMonoBehaviourPos(uintptr_t monoObj, float& outX, float& outY, float& outZ) {
+    if (!monoObj) return false;
+    uintptr_t nativeMono = 0, nativeGo = 0, compArr = 0, nativeTrans = 0;
+    if (!readMem(monoObj + 0x10, nativeMono) || untagPtr(nativeMono) < 0x10000000ULL) return false;
+    if (!readMem(nativeMono + 0x30, nativeGo) || untagPtr(nativeGo) < 0x10000000ULL) return false;
+    if (!readMem(nativeGo + 0x30, compArr) || untagPtr(compArr) < 0x10000000ULL) return false;
+    if (!readMem(compArr + 0x08, nativeTrans) || untagPtr(nativeTrans) < 0x10000000ULL) return false;
+
+    uintptr_t hierarchy = 0;
+    int32_t idx = -1;
+    // TransformAccess at nativeTrans + 0x38
+    if (!readMem(nativeTrans + 0x38, hierarchy) || untagPtr(hierarchy) < 0x10000000ULL) return false;
+    if (!readMem(nativeTrans + 0x40, idx) || idx < 0 || idx > 65536) return false;
+
+    uintptr_t trsArr = 0, parentArr = 0;
+    if (!readMem(hierarchy + 0x18, trsArr) || untagPtr(trsArr) < 0x10000000ULL) return false;
+    if (!readMem(hierarchy + 0x20, parentArr) || untagPtr(parentArr) < 0x10000000ULL) return false;
+
+    TrsX trs{};
+    if (!readMem(trsArr + static_cast<uintptr_t>(idx) * sizeof(TrsX), trs)) return false;
+    float x = trs.px, y = trs.py, z = trs.pz;
+
+    int32_t parent = -1;
+    if (!readMem(parentArr + static_cast<uintptr_t>(idx) * 4, parent)) return false;
+    for (int hop = 0; hop < 32 && parent >= 0 && parent < 65536; hop++) {
+        TrsX p{};
+        if (!readMem(trsArr + static_cast<uintptr_t>(parent) * sizeof(TrsX), p)) break;
+        float sx = x * p.sx, sy = y * p.sy, sz = z * p.sz;
+        // Rotate (sx, sy, sz) by quaternion (p.qx, p.qy, p.qz, p.qw)
+        float tx = 2.0f * (p.qy * sz - p.qz * sy);
+        float ty = 2.0f * (p.qz * sx - p.qx * sz);
+        float tz = 2.0f * (p.qx * sy - p.qy * sx);
+        x = sx + p.qw * tx + (p.qy * tz - p.qz * ty) + p.px;
+        y = sy + p.qw * ty + (p.qz * tx - p.qx * tz) + p.py;
+        z = sz + p.qw * tz + (p.qx * ty - p.qy * tx) + p.pz;
+        int32_t nextP = -1;
+        if (!readMem(parentArr + static_cast<uintptr_t>(parent) * 4, nextP)) break;
+        parent = nextP;
+    }
+    if (!isfinite(x) || !isfinite(y) || !isfinite(z)) return false;
+    outX = x; outY = y; outZ = z;
+    return true;
+}
+
 struct Mat4 { float m[16]; };
 
 bool projectWorld(const Mat4& vp, float x, float y, float z, float& outNx, float& outNy) {
@@ -338,29 +390,13 @@ int main(int argc, char** argv) {
 
         if (bc != lastBc || mc != lastMc || needs != lastNeeds || player != lastPlayer || (!player && ticks % 150 == 1)) {
             lastBc = bc; lastMc = mc; lastNeeds = needs; lastPlayer = player;
-            int32_t dMin = 0, dMax = 0, dDur = 0, dSd = 0, dPx = 0, dPy = 0;
-            uintptr_t dAtk = 0;
-            float dMod = 0.0f;
-            if (wpn) {
-                readMem(wpn + OFF_WPN_MIN_DMG, dMin);
-                readMem(wpn + OFF_WPN_MAX_DMG, dMax);
-                readMem(wpn + OFF_WPN_DURABILITY, dDur);
-                readMem(wpn + OFF_WPN_SELF_DURAB_DMG, dSd);
-            }
-            if (player) {
-                readMem(player + OFF_BO_NET_X, dPx);
-                readMem(player + OFF_BO_NET_Y, dPy);
-                if (readMem(player + OFF_LO_ATTACK_DATA, dAtk) && dAtk) {
-                    readMem(dAtk + OFF_ATK_DMG_ADD_MOD, dMod);
-                }
-            }
-            char b[256];
+            float dPx = 0, dPy = 0, dPz = 0;
+            bool hasPos = player && readMonoBehaviourPos(player, dPx, dPy, dPz);
+            char b[200];
             snprintf(b, sizeof(b),
-                "LOG:[ExtReader] p=0x%lx(%d,%d) cam=0x%lx vp=0x%lx wpn=0x%lx(%d..%d,dur=%d,sd=%d) atk=0x%lx(%.2f)",
-                static_cast<unsigned long>(player), dPx, dPy,
-                static_cast<unsigned long>(cam), static_cast<unsigned long>(vpOffset),
-                static_cast<unsigned long>(wpn), dMin, dMax, dDur, dSd,
-                static_cast<unsigned long>(dAtk), dMod);
+                "LOG:[ExtReader] p=0x%lx pos=%d(%.1f,%.1f,%.1f) mc=%d cam=0x%lx vp=0x%lx",
+                static_cast<unsigned long>(player), hasPos ? 1 : 0, dPx, dPy, dPz,
+                mcCntDbg, static_cast<unsigned long>(cam), static_cast<unsigned long>(vpOffset));
             sendBridgeLine(b);
         }
 
@@ -399,9 +435,9 @@ int main(int argc, char** argv) {
         if (player) {
             uintptr_t atk = 0;
             if (readMem(player + OFF_LO_ATTACK_DATA, atk) && atk) {
-                float targetMod = cfgBool("MULTIDMG", true) ? cfgFloat("DAMAGE_MULT", 10.0f) : 0.0f;
+                float targetMod = cfgBool("MULTIDMG", true) ? (cfgFloat("DAMAGE_MULT", 10.0f) * 50.0f) : 0.0f;
                 float curMod = 0.0f;
-                if (readMem(atk + OFF_ATK_DMG_ADD_MOD, curMod) && fabsf(curMod - targetMod) > 0.05f) {
+                if (readMem(atk + OFF_ATK_DMG_ADD_MOD, curMod) && fabsf(curMod - targetMod) > 0.5f) {
                     writeMem(atk + OFF_ATK_DMG_ADD_MOD, targetMod);
                 }
             }
@@ -423,14 +459,20 @@ int main(int argc, char** argv) {
             vpOffset = 0;
         }
 
-        int32_t pnx = 0, pny = 0;
-        readMem(player + OFF_BO_NET_X, pnx);
-        readMem(player + OFF_BO_NET_Y, pny);
-        float px = static_cast<float>(pnx) * 0.01f;
-        float pz = static_cast<float>(pny) * 0.01f;
+        float px = 0, py = 0, pz = 0;
+        if (!readMonoBehaviourPos(player, px, py, pz)) {
+            sendBridgeLine("ESP:[]");
+            continue;
+        }
 
         if (vpOffset == 0) {
-            vpOffset = findViewProjOffset(nativeCam, px, 0.0f, pz);
+            vpOffset = findViewProjOffset(nativeCam, px, py, pz);
+            if (vpOffset != 0) {
+                char b[96];
+                snprintf(b, sizeof(b), "LOG:[ExtReader] VP locked vp=0x%lx pos=(%.1f,%.1f,%.1f)",
+                         static_cast<unsigned long>(vpOffset), px, py, pz);
+                sendBridgeLine(b);
+            }
         }
         if (vpOffset == 0) {
             sendBridgeLine("ESP:[]");
@@ -459,17 +501,14 @@ int main(int argc, char** argv) {
         for (int32_t i = 0; i < count; i++) {
             uintptr_t mon = 0;
             if (!readMem(items + 0x20 + static_cast<uintptr_t>(i) * 8, mon) || !mon || mon == player) continue;
-            int32_t mnx = 0, mny = 0;
-            readMem(mon + OFF_BO_NET_X, mnx);
-            readMem(mon + OFF_BO_NET_Y, mny);
-            float mx = static_cast<float>(mnx) * 0.01f;
-            float mz = static_cast<float>(mny) * 0.01f;
-            float dist = sqrtf((mx - px) * (mx - px) + (mz - pz) * (mz - pz));
+            float mx = 0, my = 0, mz = 0;
+            if (!readMonoBehaviourPos(mon, mx, my, mz)) continue;
+            float dist = sqrtf((mx - px) * (mx - px) + (my - py) * (my - py) + (mz - pz) * (mz - pz));
             if (dist > maxDist) continue;
 
             float fx = 0, fy = 0, hx = 0, hy = 0;
-            if (!projectWorld(vp, mx, 0.0f, mz, fx, fy)) continue;
-            if (!projectWorld(vp, mx, 1.8f, mz, hx, hy)) continue;
+            if (!projectWorld(vp, mx, my, mz, fx, fy)) continue;
+            if (!projectWorld(vp, mx, my + 1.8f, mz, hx, hy)) continue;
 
             float boxH = fabsf(fy - hy);
             if (boxH < 0.04f) boxH = 0.04f;
