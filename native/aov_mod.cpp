@@ -239,7 +239,7 @@ uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz, 
         // Verify +10m in X and +10m in Z move meaningfully & independently on screen
         float x10 = 0, y10 = 0, z10x = 0, z10y = 0;
         if (!projectWorld(mat, hx + 10.0f, hy, hz, zoomScale, x10, y10) ||
-            !projectWorld(mat, hx, hy, hz + 10.0f, z10x, z10y)) continue;
+            !projectWorld(mat, hx, hy, hz + 10.0f, zoomScale, z10x, z10y)) continue;
         float dx1 = x10 - fx, dy1 = y10 - fy;
         float dx2 = z10x - fx, dy2 = z10y - fy;
         float d1 = sqrtf(dx1 * dx1 + dy1 * dy1);
