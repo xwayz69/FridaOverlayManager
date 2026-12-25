@@ -218,19 +218,29 @@ bool projectWorld(const Mat4& vp, float x, float y, float z, float& outNx, float
 
 uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz) {
     if (!nativeCam || (fabsf(hx) < 0.01f && fabsf(hz) < 0.01f)) return 0;
-    for (uintptr_t off = 0x40; off <= 0x480; off += 4) {
+    for (uintptr_t off = 0x40; off <= 0x800; off += 4) {
         Mat4 mat{};
         if (!readMem(nativeCam + off, mat)) continue;
         // Reject view/affine matrices whose bottom row is (0, 0, 0, 1)
         if (fabsf(mat.m[3]) < 1e-4f && fabsf(mat.m[7]) < 1e-4f && fabsf(mat.m[11]) < 1e-4f) continue;
         float fx = 0, fy = 0, hxs = 0, hys = 0;
-        if (projectWorld(mat, hx, hy, hz, fx, fy) &&
-            projectWorld(mat, hx, hy + 2.0f, hz, hxs, hys)) {
-            // Host hero should be near screen center, and head must project above feet (hys < fy)
-            if (fx > 0.25f && fx < 0.75f && fy > 0.25f && fy < 0.80f &&
-                hys < fy - 0.015f && (fy - hys) < 0.35f) {
-                return off;
-            }
+        if (!projectWorld(mat, hx, hy, hz, fx, fy) ||
+            !projectWorld(mat, hx, hy + 2.0f, hz, hxs, hys)) continue;
+        // Host hero should be near screen center, and head must project cleanly above feet
+        if (fx < 0.30f || fx > 0.70f || fy < 0.30f || fy > 0.75f) continue;
+        if (hys >= fy - 0.025f || (fy - hys) > 0.25f || fabsf(hxs - fx) > 0.08f) continue;
+
+        // Verify +10m in X and +10m in Z move meaningfully & independently on screen
+        float x10 = 0, y10 = 0, z10x = 0, z10y = 0;
+        if (!projectWorld(mat, hx + 10.0f, hy, hz, x10, y10) ||
+            !projectWorld(mat, hx, hy, hz + 10.0f, z10x, z10y)) continue;
+        float dx1 = x10 - fx, dy1 = y10 - fy;
+        float dx2 = z10x - fx, dy2 = z10y - fy;
+        float d1 = sqrtf(dx1 * dx1 + dy1 * dy1);
+        float d2 = sqrtf(dx2 * dx2 + dy2 * dy2);
+        float cross = fabsf(dx1 * dy2 - dy1 * dx2);
+        if (d1 > 0.12f && d1 < 0.85f && d2 > 0.12f && d2 < 0.85f && cross > 0.02f) {
+            return off;
         }
     }
     return 0;
@@ -278,7 +288,9 @@ int main(int argc, char** argv) {
 
     bool loggedRoot = false;
     bool loggedMatch = false;
+    bool loggedVp = false;
     uintptr_t vpOffset = 0;
+    uintptr_t lastNativeCam = 0;
     uint32_t diagTicks = 0;
 
     while (true) {
@@ -431,6 +443,11 @@ int main(int argc, char** argv) {
             continue;
         }
 
+        if (nativeCam != lastNativeCam) {
+            lastNativeCam = nativeCam;
+            vpOffset = 0;
+            loggedVp = false;
+        }
         if (vpOffset == 0 && hasHost) {
             vpOffset = findViewProjOffset(nativeCam, hx, hy, hz);
         }
@@ -439,6 +456,13 @@ int main(int argc, char** argv) {
             char b[160];
             snprintf(b, sizeof(b), "LOG:[ExtReader] Match camp=%d pos=(%.1f,%.1f,%.1f) nCam=0x%lx vpOff=0x%lx",
                      hostCamp, hx, hy, hz, static_cast<unsigned long>(nativeCam), static_cast<unsigned long>(vpOffset));
+            sendBridgeLine(b);
+        }
+        if (vpOffset != 0 && !loggedVp) {
+            loggedVp = true;
+            char b[96];
+            snprintf(b, sizeof(b), "LOG:[ExtReader] VP locked nCam=0x%lx vpOff=0x%lx",
+                     static_cast<unsigned long>(nativeCam), static_cast<unsigned long>(vpOffset));
             sendBridgeLine(b);
         }
         if (vpOffset == 0) {
