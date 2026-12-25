@@ -208,21 +208,21 @@ void* bridgeThread(void*) {
 
 struct Mat4 { float m[16]; };
 
-bool projectWorld(const Mat4& vp, float x, float y, float z, float zoomScale, float& outNx, float& outNy) {
+bool projectWorld(const Mat4& vp, float x, float y, float z, float& outNx, float& outNy) {
     // Unity column-major Matrix4x4: m[0..3]=col0, m[4..7]=col1, m[8..11]=col2, m[12..15]=col3
     float w = vp.m[3] * x + vp.m[7] * y + vp.m[11] * z + vp.m[15];
     if (w < 0.1f) return false;
     float cx = vp.m[0] * x + vp.m[4] * y + vp.m[8] * z + vp.m[12];
     float cy = vp.m[1] * x + vp.m[5] * y + vp.m[9] * z + vp.m[13];
-    float ndcX = (cx / w) / zoomScale;
-    float ndcY = (cy / w) / zoomScale;
+    float ndcX = cx / w;
+    float ndcY = cy / w;
     if (!isfinite(ndcX) || !isfinite(ndcY)) return false;
     outNx = (ndcX + 1.0f) * 0.5f;
     outNy = (1.0f - ndcY) * 0.5f;
     return true;
 }
 
-uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz, float zoomScale) {
+uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz) {
     if (!nativeCam || (fabsf(hx) < 0.01f && fabsf(hz) < 0.01f)) return 0;
     for (uintptr_t off = 0x40; off <= 0x480; off += 4) {
         Mat4 mat{};
@@ -230,16 +230,16 @@ uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz, 
         // Reject view/affine matrices whose bottom row is (0, 0, 0, 1)
         if (fabsf(mat.m[3]) < 1e-4f && fabsf(mat.m[7]) < 1e-4f && fabsf(mat.m[11]) < 1e-4f) continue;
         float fx = 0, fy = 0, hxs = 0, hys = 0;
-        if (!projectWorld(mat, hx, hy, hz, zoomScale, fx, fy) ||
-            !projectWorld(mat, hx, hy + 2.0f, hz, zoomScale, hxs, hys)) continue;
+        if (!projectWorld(mat, hx, hy, hz, fx, fy) ||
+            !projectWorld(mat, hx, hy + 2.0f, hz, hxs, hys)) continue;
         // Host hero should be near screen center, and head must project cleanly above feet
         if (fx < 0.30f || fx > 0.70f || fy < 0.30f || fy > 0.75f) continue;
         if (hys >= fy - 0.015f || (fy - hys) > 0.25f || fabsf(hxs - fx) > 0.08f) continue;
 
         // Verify +10m in X and +10m in Z move meaningfully & independently on screen
         float x10 = 0, y10 = 0, z10x = 0, z10y = 0;
-        if (!projectWorld(mat, hx + 10.0f, hy, hz, zoomScale, x10, y10) ||
-            !projectWorld(mat, hx, hy, hz + 10.0f, zoomScale, z10x, z10y)) continue;
+        if (!projectWorld(mat, hx + 10.0f, hy, hz, x10, y10) ||
+            !projectWorld(mat, hx, hy, hz + 10.0f, z10x, z10y)) continue;
         float dx1 = x10 - fx, dy1 = y10 - fy;
         float dx2 = z10x - fx, dy2 = z10y - fy;
         float d1 = sqrtf(dx1 * dx1 + dy1 * dy1);
@@ -487,7 +487,7 @@ int main(int argc, char** argv) {
             vpDelayFrames--;
         }
         if (vpOffset == 0 && vpDelayFrames == 0 && hasHost) {
-            vpOffset = findViewProjOffset(nativeCam, hx, hy, hz, activeZoom);
+            vpOffset = findViewProjOffset(nativeCam, hx, hy, hz);
         }
         if (!loggedMatch && hasHost) {
             loggedMatch = true;
@@ -527,8 +527,8 @@ int main(int argc, char** argv) {
             if (hasHost && dist > maxDist) continue;
 
             float fx = 0, fy = 0, hxScreen = 0, hyScreen = 0;
-            if (!projectWorld(vp, h.x, h.y, h.z, activeZoom, fx, fy)) continue;
-            if (!projectWorld(vp, h.x, h.y + 2.0f, h.z, activeZoom, hxScreen, hyScreen)) continue;
+            if (!projectWorld(vp, h.x, h.y, h.z, fx, fy)) continue;
+            if (!projectWorld(vp, h.x, h.y + 2.0f, h.z, hxScreen, hyScreen)) continue;
 
             float boxH = fabsf(fy - hyScreen);
             if (boxH < 0.05f) boxH = 0.05f;
