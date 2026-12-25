@@ -87,16 +87,34 @@ uintptr_t findLibIl2cppBase(int pid) {
     return lastZeroBase ? lastZeroBase : firstBase;
 }
 
-uintptr_t readSingleton(uintptr_t il2cppBase, uintptr_t methodInfoRva) {
-    uintptr_t methodInfo = 0;
-    if (!readMem(il2cppBase + methodInfoRva, methodInfo) || !methodInfo) return 0;
+uintptr_t readSingleton(uintptr_t il2cppBase, uintptr_t slotRva, uintptr_t* outSlot = nullptr, uintptr_t* outKlass = nullptr, uintptr_t* outSf = nullptr) {
+    uintptr_t p0 = 0;
+    if (!readMem(il2cppBase + slotRva, p0) || !p0) return 0;
+    if (outSlot) *outSlot = p0;
+    // Path A: p0 is MethodInfo* -> klass at +0x18 -> static_fields at +0xB8
     uintptr_t klass = 0;
-    if (!readMem(methodInfo + 0x18, klass) || !klass) return 0;
-    uintptr_t staticFields = 0;
-    if (!readMem(klass + OFF_IL2CPP_STATIC, staticFields) || !staticFields) return 0;
-    uintptr_t instance = 0;
-    readMem(staticFields, instance);
-    return instance;
+    if (readMem(p0 + 0x18, klass) && klass) {
+        uintptr_t sf = 0;
+        if (readMem(klass + OFF_IL2CPP_STATIC, sf) && sf) {
+            uintptr_t inst = 0;
+            if (readMem(sf, inst) && inst) {
+                if (outKlass) *outKlass = klass;
+                if (outSf) *outSf = sf;
+                return inst;
+            }
+        }
+    }
+    // Path B: p0 is already Il2CppClass* -> static_fields at +0xB8
+    uintptr_t sfB = 0;
+    if (readMem(p0 + OFF_IL2CPP_STATIC, sfB) && sfB) {
+        uintptr_t instB = 0;
+        if (readMem(sfB, instB) && instB) {
+            if (outKlass) *outKlass = p0;
+            if (outSf) *outSf = sfB;
+            return instB;
+        }
+    }
+    return 0;
 }
 
 std::mutex g_cfgMutex;
@@ -241,9 +259,12 @@ int main(int argc, char** argv) {
         usleep(33333); // ~30 Hz
         ticks++;
 
-        uintptr_t gpc = readSingleton(il2cppBase, OFF_GPC_SLOT);
-        uintptr_t actorMgr = readSingleton(il2cppBase, OFF_ACTORMGR_SLOT);
-        uintptr_t camSys = readSingleton(il2cppBase, OFF_CAMERASYS_SLOT);
+        uintptr_t gS = 0, gK = 0, gSf = 0;
+        uintptr_t aS = 0, aK = 0, aSf = 0;
+        uintptr_t cS = 0, cK = 0, cSf = 0;
+        uintptr_t gpc = readSingleton(il2cppBase, OFF_GPC_SLOT, &gS, &gK, &gSf);
+        uintptr_t actorMgr = readSingleton(il2cppBase, OFF_ACTORMGR_SLOT, &aS, &aK, &aSf);
+        uintptr_t camSys = readSingleton(il2cppBase, OFF_CAMERASYS_SLOT, &cS, &cK, &cSf);
 
         uintptr_t hostPlayer = 0;
         int32_t hostCamp = 0;
@@ -262,12 +283,14 @@ int main(int argc, char** argv) {
             loggedRoot = true;
             uintptr_t mobaCamDbg = 0;
             if (camSys) readMem(camSys + OFF_CAMSYS_MOBA_CAM, mobaCamDbg);
-            char b[192];
+            char b[256];
             snprintf(b, sizeof(b),
-                "LOG:[ExtReader] gpc=0x%lx am=0x%lx cam=0x%lx moba=0x%lx camp=%d cnt=%d",
-                static_cast<unsigned long>(gpc), static_cast<unsigned long>(actorMgr),
-                static_cast<unsigned long>(camSys), static_cast<unsigned long>(mobaCamDbg),
-                hostCamp, count);
+                "LOG:[ExtReader] base=0x%lx gpc=0x%lx(s=0x%lx) am=0x%lx(s=0x%lx) cam=0x%lx(s=0x%lx) moba=0x%lx camp=%d cnt=%d",
+                static_cast<unsigned long>(il2cppBase),
+                static_cast<unsigned long>(gpc), static_cast<unsigned long>(gS),
+                static_cast<unsigned long>(actorMgr), static_cast<unsigned long>(aS),
+                static_cast<unsigned long>(camSys), static_cast<unsigned long>(cS),
+                static_cast<unsigned long>(mobaCamDbg), hostCamp, count);
             sendBridgeLine(b);
         }
 
