@@ -30,6 +30,11 @@ constexpr uintptr_t OFF_NEEDS_LPP            = 0x20;
 constexpr uintptr_t OFF_NEEDS_PCF            = 0x28;
 constexpr uintptr_t OFF_PCF_LIVE_OBJ         = 0x50;
 
+// LPPKFANHGBI & ACFDLCAIIFF (Hunger / Thirst ObscuredFloat)
+constexpr uintptr_t OFF_LPP_HUNGER           = 0x68;
+constexpr uintptr_t OFF_LPP_THIRST           = 0x70;
+constexpr uintptr_t OFF_ACF_OBSCURED         = 0x28; // ObscuredFloat: key@0x0, hidden@0x4, fake@0x10, fakeActive@0x14
+
 // BattleController fields
 constexpr uintptr_t OFF_BC_CAMERA            = 0x48;
 constexpr uintptr_t OFF_BC_CAMERA_ALT        = 0x60;
@@ -118,6 +123,7 @@ std::unordered_map<std::string, std::string> g_cfg = {
     {"MULTIDMG", "true"},
     {"DAMAGE_MULT", "10.0"},
     {"UNLI_DURABLE", "true"},
+    {"UNLI_HUNGER_THIRST", "true"},
 };
 
 bool cfgBool(const char* key, bool defVal) {
@@ -211,6 +217,23 @@ void* bridgeThread(void*) {
     return nullptr;
 }
 
+void writeObscuredFloat(uintptr_t obsAddr, float val) {
+    if (!obsAddr) return;
+    int32_t key = 0;
+    uint8_t inited = 0, fakeActive = 0;
+    if (!readMem(obsAddr + 0x00, key) || !readMem(obsAddr + 0x0C, inited) || !inited) return;
+    int32_t bits = 0;
+    memcpy(&bits, &val, sizeof(float));
+    int32_t enc = bits ^ key;
+    int32_t curEnc = 0;
+    if (readMem(obsAddr + 0x04, curEnc) && curEnc != enc) {
+        writeMem(obsAddr + 0x04, enc);
+        if (readMem(obsAddr + 0x14, fakeActive) && fakeActive) {
+            writeMem(obsAddr + 0x10, val);
+        }
+    }
+}
+
 struct Mat4 { float m[16]; };
 
 bool projectWorld(const Mat4& vp, float x, float y, float z, float& outNx, float& outNy) {
@@ -285,7 +308,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    bool loggedRoot = false;
+    uintptr_t lastBc = 0, lastMc = 0, lastNeeds = 0, lastPlayer = 0;
     uint32_t ticks = 0;
     uintptr_t lastWpn = 0;
     int32_t baseMinDmg = 0, baseMaxDmg = 0;
@@ -295,14 +318,13 @@ int main(int argc, char** argv) {
         usleep(33333); // ~30 Hz
         ticks++;
 
-        uintptr_t bcK = 0, bcSf = 0, mcK = 0, mcSf = 0;
-        uintptr_t bc = readSingleton(il2cppBase, OFF_BATTLECTRL_SLOT, &bcK, &bcSf);
-        uintptr_t mc = readSingleton(il2cppBase, OFF_MONSTERSCTRL_SLOT, &mcK, &mcSf);
+        uintptr_t bc = readSingleton(il2cppBase, OFF_BATTLECTRL_SLOT);
+        uintptr_t mc = readSingleton(il2cppBase, OFF_MONSTERSCTRL_SLOT);
         uintptr_t needs = readSingleton(il2cppBase, OFF_NEEDSCTRL_SLOT);
 
-        uintptr_t player = 0, cam = 0, wpn = 0;
+        uintptr_t player = 0, cam = 0, wpn = 0, pcf = 0, lpp = 0;
         if (needs) {
-            uintptr_t pcf = 0;
+            readMem(needs + OFF_NEEDS_LPP, lpp);
             if (readMem(needs + OFF_NEEDS_PCF, pcf) && pcf) {
                 readMem(pcf + OFF_PCF_LIVE_OBJ, player);
             }
@@ -332,15 +354,26 @@ int main(int argc, char** argv) {
             if (readMem(mc + OFF_MC_LIST, lPtr) && lPtr) readMem(lPtr + 0x18, mcCntDbg);
         }
 
-        if (!loggedRoot || (!player && ticks % 150 == 0)) {
-            loggedRoot = true;
-            char b[220];
+        if (bc != lastBc || mc != lastMc || needs != lastNeeds || player != lastPlayer || (!player && ticks % 150 == 1)) {
+            lastBc = bc; lastMc = mc; lastNeeds = needs; lastPlayer = player;
+            char b[240];
             snprintf(b, sizeof(b),
-                "LOG:[ExtReader] bc=0x%lx mc=0x%lx(cnt=%d) needs=0x%lx p=0x%lx cam=0x%lx wpn=0x%lx",
+                "LOG:[ExtReader] bc=0x%lx mc=0x%lx(%d) needs=0x%lx(lpp=0x%lx,pcf=0x%lx) p=0x%lx cam=0x%lx wpn=0x%lx",
                 static_cast<unsigned long>(bc), static_cast<unsigned long>(mc), mcCntDbg,
-                static_cast<unsigned long>(needs), static_cast<unsigned long>(player),
-                static_cast<unsigned long>(cam), static_cast<unsigned long>(wpn));
+                static_cast<unsigned long>(needs), static_cast<unsigned long>(lpp), static_cast<unsigned long>(pcf),
+                static_cast<unsigned long>(player), static_cast<unsigned long>(cam), static_cast<unsigned long>(wpn));
             sendBridgeLine(b);
+        }
+
+        // Unli Hunger & Thirst via LPPKFANHGBI -> ACFDLCAIIFF -> ObscuredFloat
+        if (lpp && cfgBool("UNLI_HUNGER_THIRST", true)) {
+            uintptr_t hungerObj = 0, thirstObj = 0;
+            if (readMem(lpp + OFF_LPP_HUNGER, hungerObj) && hungerObj) {
+                writeObscuredFloat(hungerObj + OFF_ACF_OBSCURED, 100.0f);
+            }
+            if (readMem(lpp + OFF_LPP_THIRST, thirstObj) && thirstObj) {
+                writeObscuredFloat(thirstObj + OFF_ACF_OBSCURED, 100.0f);
+            }
         }
 
         if (wpn && wpn != lastWpn) {
