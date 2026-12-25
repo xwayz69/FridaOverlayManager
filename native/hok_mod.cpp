@@ -87,9 +87,11 @@ uintptr_t findLibIl2cppBase(int pid) {
     return lastZeroBase ? lastZeroBase : firstBase;
 }
 
-uintptr_t readSingleton(uintptr_t il2cppBase, uintptr_t typeInfoRva) {
+uintptr_t readSingleton(uintptr_t il2cppBase, uintptr_t methodInfoRva) {
+    uintptr_t methodInfo = 0;
+    if (!readMem(il2cppBase + methodInfoRva, methodInfo) || !methodInfo) return 0;
     uintptr_t klass = 0;
-    if (!readMem(il2cppBase + typeInfoRva, klass) || !klass) return 0;
+    if (!readMem(methodInfo + 0x18, klass) || !klass) return 0;
     uintptr_t staticFields = 0;
     if (!readMem(klass + OFF_IL2CPP_STATIC, staticFields) || !staticFields) return 0;
     uintptr_t instance = 0;
@@ -258,11 +260,14 @@ int main(int argc, char** argv) {
 
         if (!loggedRoot || (!loggedMatch && ticks % 150 == 0)) {
             loggedRoot = true;
-            char b[160];
+            uintptr_t mobaCamDbg = 0;
+            if (camSys) readMem(camSys + OFF_CAMSYS_MOBA_CAM, mobaCamDbg);
+            char b[192];
             snprintf(b, sizeof(b),
-                "LOG:[ExtReader] gpc=0x%lx am=0x%lx cam=0x%lx camp=%d cnt=%d",
+                "LOG:[ExtReader] gpc=0x%lx am=0x%lx cam=0x%lx moba=0x%lx camp=%d cnt=%d",
                 static_cast<unsigned long>(gpc), static_cast<unsigned long>(actorMgr),
-                static_cast<unsigned long>(camSys), hostCamp, count);
+                static_cast<unsigned long>(camSys), static_cast<unsigned long>(mobaCamDbg),
+                hostCamp, count);
             sendBridgeLine(b);
         }
 
