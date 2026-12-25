@@ -832,7 +832,6 @@ public class OverlayService extends Service {
                 jsConfigMap.put("MULTIDMG", "true");
                 jsConfigMap.put("DAMAGE_MULT", "10.0");
                 jsConfigMap.put("UNLI_DURABLE", "true");
-                jsConfigMap.put("UNLI_HUNGER_THIRST", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");

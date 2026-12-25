@@ -123,7 +123,6 @@ std::unordered_map<std::string, std::string> g_cfg = {
     {"MULTIDMG", "true"},
     {"DAMAGE_MULT", "10.0"},
     {"UNLI_DURABLE", "true"},
-    {"UNLI_HUNGER_THIRST", "true"},
 };
 
 bool cfgBool(const char* key, bool defVal) {
@@ -215,23 +214,6 @@ void* bridgeThread(void*) {
         sleep(2);
     }
     return nullptr;
-}
-
-void writeObscuredFloat(uintptr_t obsAddr, float val) {
-    if (!obsAddr) return;
-    int32_t key = 0;
-    uint8_t inited = 0, fakeActive = 0;
-    if (!readMem(obsAddr + 0x00, key) || !readMem(obsAddr + 0x0C, inited) || !inited) return;
-    int32_t bits = 0;
-    memcpy(&bits, &val, sizeof(float));
-    int32_t enc = bits ^ key;
-    int32_t curEnc = 0;
-    if (readMem(obsAddr + 0x04, curEnc) && curEnc != enc) {
-        writeMem(obsAddr + 0x04, enc);
-        if (readMem(obsAddr + 0x14, fakeActive) && fakeActive) {
-            writeMem(obsAddr + 0x10, val);
-        }
-    }
 }
 
 struct Mat4 { float m[16]; };
@@ -363,17 +345,6 @@ int main(int argc, char** argv) {
                 static_cast<unsigned long>(needs), static_cast<unsigned long>(lpp), static_cast<unsigned long>(pcf),
                 static_cast<unsigned long>(player), static_cast<unsigned long>(cam), static_cast<unsigned long>(wpn));
             sendBridgeLine(b);
-        }
-
-        // Unli Hunger & Thirst via LPPKFANHGBI -> ACFDLCAIIFF -> ObscuredFloat
-        if (lpp && cfgBool("UNLI_HUNGER_THIRST", true)) {
-            uintptr_t hungerObj = 0, thirstObj = 0;
-            if (readMem(lpp + OFF_LPP_HUNGER, hungerObj) && hungerObj) {
-                writeObscuredFloat(hungerObj + OFF_ACF_OBSCURED, 100.0f);
-            }
-            if (readMem(lpp + OFF_LPP_THIRST, thirstObj) && thirstObj) {
-                writeObscuredFloat(thirstObj + OFF_ACF_OBSCURED, 100.0f);
-            }
         }
 
         if (wpn && wpn != lastWpn) {
