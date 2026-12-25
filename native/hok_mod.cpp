@@ -91,16 +91,18 @@ uintptr_t readSingleton(uintptr_t il2cppBase, uintptr_t slotRva, uintptr_t* outS
     uintptr_t p0 = 0;
     if (!readMem(il2cppBase + slotRva, p0) || !p0) return 0;
     if (outSlot) *outSlot = p0;
-    // Path A: p0 is MethodInfo* -> klass at +0x18 -> static_fields at +0xB8
-    uintptr_t klass = 0;
-    if (readMem(p0 + 0x18, klass) && klass) {
-        uintptr_t sf = 0;
-        if (readMem(klass + OFF_IL2CPP_STATIC, sf) && sf) {
-            uintptr_t inst = 0;
-            if (readMem(sf, inst) && inst) {
-                if (outKlass) *outKlass = klass;
-                if (outSf) *outSf = sf;
-                return inst;
+    // Path A: p0 is MethodInfo* -> klass at +0x20 (Unity 2021.2+) or +0x18 -> static_fields at +0xB8
+    for (uintptr_t kOff : {uintptr_t(0x20), uintptr_t(0x18)}) {
+        uintptr_t klass = 0;
+        if (readMem(p0 + kOff, klass) && klass) {
+            uintptr_t sf = 0;
+            if (readMem(klass + OFF_IL2CPP_STATIC, sf) && sf) {
+                uintptr_t inst = 0;
+                if (readMem(sf, inst) && inst) {
+                    if (outKlass) *outKlass = klass;
+                    if (outSf) *outSf = sf;
+                    return inst;
+                }
             }
         }
     }
