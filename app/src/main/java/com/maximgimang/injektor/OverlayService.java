@@ -826,6 +826,16 @@ public class OverlayService extends Service {
                 jsConfigMap.put("MAPHACK", "true");
                 jsConfigMap.put("CAM_ZOOM", "true");
                 jsConfigMap.put("CAM_ZOOM_RATE", "1.5");
+            } else if (scriptPath.toLowerCase().contains("survivalrpg")) {
+                jsConfigMap.put("ESP_OVERLAY", "true");
+                jsConfigMap.put("ESP_MAX_DISTANCE", "100.0");
+                jsConfigMap.put("FAST_LOOT", "true");
+                jsConfigMap.put("MULTIDMG", "true");
+                jsConfigMap.put("DAMAGE_MULT", "10.0");
+                jsConfigMap.put("GOD_MODE", "true");
+                jsConfigMap.put("UNLI_HUNGER_THIRST", "true");
+                jsConfigMap.put("UNLI_DURABLE", "true");
+                jsConfigMap.put("UNLI_STAMINA", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
