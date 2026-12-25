@@ -221,16 +221,15 @@ uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz) 
     for (uintptr_t off = 0x40; off <= 0x480; off += 4) {
         Mat4 mat{};
         if (!readMem(nativeCam + off, mat)) continue;
-        float nx = 0, ny = 0;
-        if (projectWorld(mat, hx, hy, hz, nx, ny)) {
-            if (nx > 0.15f && nx < 0.85f && ny > 0.15f && ny < 0.85f) {
-                float nx2 = 0, ny2 = 0;
-                if (projectWorld(mat, hx + 2.0f, hy, hz + 2.0f, nx2, ny2)) {
-                    float d = fabsf(nx2 - nx) + fabsf(ny2 - ny);
-                    if (d > 0.002f && d < 0.4f) {
-                        return off;
-                    }
-                }
+        // Reject view/affine matrices whose bottom row is (0, 0, 0, 1)
+        if (fabsf(mat.m[3]) < 1e-4f && fabsf(mat.m[7]) < 1e-4f && fabsf(mat.m[11]) < 1e-4f) continue;
+        float fx = 0, fy = 0, hxs = 0, hys = 0;
+        if (projectWorld(mat, hx, hy, hz, fx, fy) &&
+            projectWorld(mat, hx, hy + 2.0f, hz, hxs, hys)) {
+            // Host hero should be near screen center, and head must project above feet (hys < fy)
+            if (fx > 0.25f && fx < 0.75f && fy > 0.25f && fy < 0.80f &&
+                hys < fy - 0.015f && (fy - hys) < 0.35f) {
+                return off;
             }
         }
     }
