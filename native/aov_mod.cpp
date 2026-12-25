@@ -208,39 +208,37 @@ void* bridgeThread(void*) {
 
 struct Mat4 { float m[16]; };
 
-bool projectWorld(const Mat4& vp, float x, float y, float z, float& outNx, float& outNy) {
+bool projectWorld(const Mat4& vp, float x, float y, float z, float zoomScale, float& outNx, float& outNy) {
     // Unity column-major Matrix4x4: m[0..3]=col0, m[4..7]=col1, m[8..11]=col2, m[12..15]=col3
     float w = vp.m[3] * x + vp.m[7] * y + vp.m[11] * z + vp.m[15];
     if (w < 0.1f) return false;
     float cx = vp.m[0] * x + vp.m[4] * y + vp.m[8] * z + vp.m[12];
     float cy = vp.m[1] * x + vp.m[5] * y + vp.m[9] * z + vp.m[13];
-    float ndcX = cx / w;
-    float ndcY = cy / w;
+    float ndcX = (cx / w) / zoomScale;
+    float ndcY = (cy / w) / zoomScale;
     if (!isfinite(ndcX) || !isfinite(ndcY)) return false;
     outNx = (ndcX + 1.0f) * 0.5f;
     outNy = (1.0f - ndcY) * 0.5f;
     return true;
 }
 
-uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz, std::string& outLog) {
+uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz, float zoomScale) {
     if (!nativeCam || (fabsf(hx) < 0.01f && fabsf(hz) < 0.01f)) return 0;
-    struct Cand { uintptr_t off; float scale; };
-    std::vector<Cand> cands;
-    for (uintptr_t off = 0x40; off <= 0x800; off += 4) {
+    for (uintptr_t off = 0x40; off <= 0x480; off += 4) {
         Mat4 mat{};
         if (!readMem(nativeCam + off, mat)) continue;
         // Reject view/affine matrices whose bottom row is (0, 0, 0, 1)
         if (fabsf(mat.m[3]) < 1e-4f && fabsf(mat.m[7]) < 1e-4f && fabsf(mat.m[11]) < 1e-4f) continue;
         float fx = 0, fy = 0, hxs = 0, hys = 0;
-        if (!projectWorld(mat, hx, hy, hz, fx, fy) ||
-            !projectWorld(mat, hx, hy + 2.0f, hz, hxs, hys)) continue;
+        if (!projectWorld(mat, hx, hy, hz, zoomScale, fx, fy) ||
+            !projectWorld(mat, hx, hy + 2.0f, hz, zoomScale, hxs, hys)) continue;
         // Host hero should be near screen center, and head must project cleanly above feet
         if (fx < 0.30f || fx > 0.70f || fy < 0.30f || fy > 0.75f) continue;
-        if (hys >= fy - 0.025f || (fy - hys) > 0.25f || fabsf(hxs - fx) > 0.08f) continue;
+        if (hys >= fy - 0.015f || (fy - hys) > 0.25f || fabsf(hxs - fx) > 0.08f) continue;
 
         // Verify +10m in X and +10m in Z move meaningfully & independently on screen
         float x10 = 0, y10 = 0, z10x = 0, z10y = 0;
-        if (!projectWorld(mat, hx + 10.0f, hy, hz, x10, y10) ||
+        if (!projectWorld(mat, hx + 10.0f, hy, hz, zoomScale, x10, y10) ||
             !projectWorld(mat, hx, hy, hz + 10.0f, z10x, z10y)) continue;
         float dx1 = x10 - fx, dy1 = y10 - fy;
         float dx2 = z10x - fx, dy2 = z10y - fy;
@@ -248,25 +246,10 @@ uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz, 
         float d2 = sqrtf(dx2 * dx2 + dy2 * dy2);
         float cross = fabsf(dx1 * dy2 - dy1 * dx2);
         if (d1 > 0.08f && d1 < 0.85f && d2 > 0.08f && d2 < 0.85f && cross > 0.01f) {
-            cands.push_back({off, d1 + d2});
-            if (cands.size() >= 8) break;
+            return off;
         }
     }
-    if (cands.empty()) return 0;
-    // Prefer candidate with smallest screen-space scale (zoomed render VP over unzoomed culling VP)
-    // and on ties prefer the later offset.
-    Cand best = cands[0];
-    char buf[256];
-    int pos = snprintf(buf, sizeof(buf), "LOG:[ExtReader] VP cands(%zu):", cands.size());
-    for (const auto& c : cands) {
-        pos += snprintf(buf + pos, sizeof(buf) - pos, " 0x%lx(%.2f)",
-                        static_cast<unsigned long>(c.off), c.scale);
-        if (c.scale <= best.scale + 0.005f) {
-            best = c;
-        }
-    }
-    outLog = buf;
-    return best.off;
+    return 0;
 }
 
 struct HeroInfo {
@@ -459,14 +442,19 @@ int main(int argc, char** argv) {
             loggedVp = false;
             vpDelayFrames = 5; // wait a few frames for Moba_Camera to update VP matrix
         }
+        float activeZoom = 1.0f;
         if (cfgBool("CAM_ZOOM", true) && camSys) {
             uintptr_t mobaCam = 0;
             if (readMem(camSys + OFF_CAMSYS_MOBA_CAM, mobaCam) && mobaCam) {
                 float curZoom = 0.0f;
-                if (readMem(mobaCam + OFF_MOBACAM_ZOOM_RATE, curZoom) && fabsf(curZoom - targetZoom) > 0.01f) {
-                    writeMem(mobaCam + OFF_MOBACAM_ZOOM_RATE, targetZoom);
-                    uint8_t dirty = 1;
-                    writeMem(mobaCam + OFF_MOBACAM_DIRTY, dirty);
+                if (readMem(mobaCam + OFF_MOBACAM_ZOOM_RATE, curZoom)) {
+                    if (fabsf(curZoom - targetZoom) > 0.01f) {
+                        writeMem(mobaCam + OFF_MOBACAM_ZOOM_RATE, targetZoom);
+                        uint8_t dirty = 1;
+                        writeMem(mobaCam + OFF_MOBACAM_DIRTY, dirty);
+                    }
+                    if (curZoom >= 1.0f && curZoom <= 3.0f) activeZoom = curZoom;
+                    else activeZoom = targetZoom;
                 }
             }
         }
@@ -498,9 +486,8 @@ int main(int argc, char** argv) {
         if (vpDelayFrames > 0) {
             vpDelayFrames--;
         }
-        std::string vpCandLog;
         if (vpOffset == 0 && vpDelayFrames == 0 && hasHost) {
-            vpOffset = findViewProjOffset(nativeCam, hx, hy, hz, vpCandLog);
+            vpOffset = findViewProjOffset(nativeCam, hx, hy, hz, activeZoom);
         }
         if (!loggedMatch && hasHost) {
             loggedMatch = true;
@@ -511,10 +498,9 @@ int main(int argc, char** argv) {
         }
         if (vpOffset != 0 && !loggedVp) {
             loggedVp = true;
-            if (!vpCandLog.empty()) sendBridgeLine(vpCandLog);
             char b[96];
-            snprintf(b, sizeof(b), "LOG:[ExtReader] VP locked nCam=0x%lx vpOff=0x%lx",
-                     static_cast<unsigned long>(nativeCam), static_cast<unsigned long>(vpOffset));
+            snprintf(b, sizeof(b), "LOG:[ExtReader] VP locked nCam=0x%lx vpOff=0x%lx z=%.2f",
+                     static_cast<unsigned long>(nativeCam), static_cast<unsigned long>(vpOffset), activeZoom);
             sendBridgeLine(b);
         }
         if (vpOffset == 0) {
@@ -541,8 +527,8 @@ int main(int argc, char** argv) {
             if (hasHost && dist > maxDist) continue;
 
             float fx = 0, fy = 0, hxScreen = 0, hyScreen = 0;
-            if (!projectWorld(vp, h.x, h.y, h.z, fx, fy)) continue;
-            if (!projectWorld(vp, h.x, h.y + 2.0f, h.z, hxScreen, hyScreen)) continue;
+            if (!projectWorld(vp, h.x, h.y, h.z, activeZoom, fx, fy)) continue;
+            if (!projectWorld(vp, h.x, h.y + 2.0f, h.z, activeZoom, hxScreen, hyScreen)) continue;
 
             float boxH = fabsf(fy - hyScreen);
             if (boxH < 0.05f) boxH = 0.05f;
