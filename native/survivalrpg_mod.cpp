@@ -541,21 +541,21 @@ int main(int argc, char** argv) {
             }
         }
 
-        // Unli Hunger, Thirst & Energy (ObscuredFloat on LPPKFANHGBI)
+        // Unli Hunger & Thirst (ObscuredFloat on LPPKFANHGBI 0x68 & 0x70)
         if (lpp && cfgBool("UNLI_HUNGER_THIRST", false)) {
-            for (uintptr_t fOff : {uintptr_t(0x48), uintptr_t(0x50), uintptr_t(0x68), uintptr_t(0x70), uintptr_t(0x78), uintptr_t(0x80)}) {
+            for (uintptr_t fOff : {OFF_LPP_HUNGER, OFF_LPP_THIRST}) {
                 uintptr_t acf = 0;
                 if (!readMem(lpp + fOff, acf) || !acf) continue;
                 uint32_t key = 0;
-                if (!readMem(acf + OFF_ACF_OBSCURED, key)) continue;
+                uint8_t active = 0;
+                if (!readMem(acf + OFF_ACF_OBSCURED, key) || key == 0) continue;
+                if (!readMem(acf + OFF_ACF_OBSCURED + 0x14, active) || active == 0) continue;
                 float val = 100.0f;
                 uint32_t bits = 0;
                 memcpy(&bits, &val, 4);
                 uint32_t hidden = bits ^ key;
-                uint8_t active = 1;
                 writeMem(acf + OFF_ACF_OBSCURED + 0x04, hidden);
                 writeMem(acf + OFF_ACF_OBSCURED + 0x10, val);
-                writeMem(acf + OFF_ACF_OBSCURED + 0x14, active);
             }
         }
 
