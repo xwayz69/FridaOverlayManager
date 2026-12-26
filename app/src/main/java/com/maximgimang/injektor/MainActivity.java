@@ -800,7 +800,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        checkRootAndBinary();
+        checkRootAndBinary(false);
         loadScripts();
         requestNotifPermIfNeeded();
     }
@@ -885,6 +885,10 @@ public class MainActivity extends Activity {
     }
 
     private void checkRootAndBinary() {
+        checkRootAndBinary(false);
+    }
+
+    private void checkRootAndBinary(final boolean showNotif) {
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -911,20 +915,22 @@ public class MainActivity extends Activity {
                     @Override
                     public void run() {
                         if (!finalRoot) {
-                            rootStatusText.setText("Root: TIDAK ADA / DITOLAK (Wajib Root!)");
+                            rootStatusText.setText("NON-ROOT");
                             rootStatusText.setTextColor(Color.parseColor("#EF4444"));
                         } else if (!finalBin) {
-                            rootStatusText.setText("Root: OK | Native .so Injector: SIAP (Built-in)");
+                            rootStatusText.setText("ROOT OK");
                             rootStatusText.setTextColor(Color.parseColor("#22C55E"));
                         } else {
-                            rootStatusText.setText("Root: TERDETEKSI (uid=0) | Native .so Injector: SIAP");
+                            rootStatusText.setText("ROOT OK");
                             rootStatusText.setTextColor(Color.parseColor("#22C55E"));
                         }
                         loadProcesses();
-                        sendRootStatusNotification(finalRoot);
-                        Toast.makeText(MainActivity.this,
-                                finalRoot ? "Root terdeteksi (uid=0)" : "Root tidak terdeteksi — gunakan mode Non-Root",
-                                Toast.LENGTH_SHORT).show();
+                        if (showNotif) {
+                            sendRootStatusNotification(finalRoot);
+                            Toast.makeText(MainActivity.this,
+                                    finalRoot ? "Root terdeteksi (uid=0)" : "Root tidak terdeteksi — gunakan mode Non-Root",
+                                    Toast.LENGTH_SHORT).show();
+                        }
                     }
                 });
             }
@@ -1407,10 +1413,10 @@ public class MainActivity extends Activity {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm == null) return;
-            String chId = "maxim_root_status";
+            String chId = "maxim_root_silent";
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 NotificationChannel ch = new NotificationChannel(
-                        chId, "Status Root MaximGimang", NotificationManager.IMPORTANCE_DEFAULT);
+                        chId, "Status Root MaximGimang", NotificationManager.IMPORTANCE_LOW);
                 nm.createNotificationChannel(ch);
             }
             Notification.Builder nb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -1454,7 +1460,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private static final String DEFAULT_SHEET_URL = "https://script.google.com/macros/s/DUMMY_DEPLOYMENT_ID/exec";
+    private static final String DEFAULT_SHEET_URL = "https://script.google.com/macros/s/AKfycbzILKNcIAdR0_Ol_8pVeKAWHtzTCMaqiHi34vrGcqNGT5PthCL8VcboVWKqjzJbe73ScA/exec";
 
     private void addSettingsSection(LinearLayout parent, String title) {
         TextView tv = new TextView(this);
@@ -1636,13 +1642,38 @@ public class MainActivity extends Activity {
                     }
 
                     InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                    if (code == 401 || code == 403 || is == null) {
+                        final int finalCode = code;
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                String err = "HTTP " + finalCode + ": Akses Apps Script ditolak (ubah 'Who has access' jadi Anyone/Siapa saja)";
+                                profSubTv.setText(err);
+                                Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show();
+                            }
+                        });
+                        return;
+                    }
                     BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
                     StringBuilder sb = new StringBuilder();
                     String line;
                     while ((line = br.readLine()) != null) sb.append(line);
                     br.close();
 
-                    JSONObject res = new JSONObject(sb.toString());
+                    String rawBody = sb.toString().trim();
+                    if (rawBody.startsWith("<")) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                String err = "Server mengembalikan HTML (cek izin Deploy Web App = Siapa saja)";
+                                profSubTv.setText(err);
+                                Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show();
+                            }
+                        });
+                        return;
+                    }
+
+                    JSONObject res = new JSONObject(rawBody);
                     final boolean ok = res.optBoolean("ok", false);
                     final String msg = res.optString("msg", ok ? "Berhasil" : "Gagal");
 
