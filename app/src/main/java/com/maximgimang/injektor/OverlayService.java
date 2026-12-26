@@ -831,6 +831,10 @@ public class OverlayService extends Service {
                 jsConfigMap.put("ESP_MAX_DISTANCE", "100.0");
                 jsConfigMap.put("MULTIDMG", "true");
                 jsConfigMap.put("DAMAGE_MULT", "10.0");
+                jsConfigMap.put("FAST_ATTACK", "true");
+                jsConfigMap.put("ATTACK_RANGE", "true");
+                jsConfigMap.put("NO_ATK_HUNGER", "true");
+                jsConfigMap.put("CRIT_BOOST", "true");
                 jsConfigMap.put("UNLI_DURABLE", "true");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");

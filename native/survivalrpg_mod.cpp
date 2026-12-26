@@ -56,9 +56,17 @@ constexpr uintptr_t OFF_WPN_MIN_DMG          = 0x58;
 constexpr uintptr_t OFF_WPN_MAX_DMG          = 0x5C;
 constexpr uintptr_t OFF_WPN_DURABILITY       = 0x68;
 constexpr uintptr_t OFF_WPN_SELF_DURAB_DMG   = 0x6C;
+constexpr uintptr_t OFF_WPN_CRIT_CHANCE      = 0xA8;
+constexpr uintptr_t OFF_WPN_CRIT_POWER       = 0xAC;
 
 // AttackStorageData fields
+constexpr uintptr_t OFF_ATK_TIME             = 0x28;
+constexpr uintptr_t OFF_ATK_EST_DIST         = 0x2C;
 constexpr uintptr_t OFF_ATK_DMG_ADD_MOD      = 0x34;
+constexpr uintptr_t OFF_ATK_TIME_LOOP        = 0x50;
+constexpr uintptr_t OFF_ATK_DASH_DIST        = 0x90;
+constexpr uintptr_t OFF_ATK_SATIETY_RED      = 0xDC;
+constexpr uintptr_t OFF_ATK_SERIES_INTERVAL  = 0xE4;
 
 int g_pid = 0;
 int g_memFd = -1;
@@ -122,6 +130,10 @@ std::unordered_map<std::string, std::string> g_cfg = {
     {"ESP_MAX_DISTANCE", "100.0"},
     {"MULTIDMG", "true"},
     {"DAMAGE_MULT", "10.0"},
+    {"FAST_ATTACK", "true"},
+    {"ATTACK_RANGE", "true"},
+    {"NO_ATK_HUNGER", "true"},
+    {"CRIT_BOOST", "true"},
     {"UNLI_DURABLE", "true"},
 };
 
@@ -464,6 +476,20 @@ int main(int argc, char** argv) {
                 writeMem(wpn + OFF_WPN_MAX_DMG, targetMax);
             }
         }
+        // Crit Boost on WeaponStorageData
+        if (wpn && cfgBool("CRIT_BOOST", true)) {
+            float curCrit = 0.0f, curPow = 0.0f;
+            if (readMem(wpn + OFF_WPN_CRIT_CHANCE, curCrit) && curCrit < 0.99f) {
+                float fullCrit = 1.0f;
+                writeMem(wpn + OFF_WPN_CRIT_CHANCE, fullCrit);
+            }
+            if (readMem(wpn + OFF_WPN_CRIT_POWER, curPow) && curPow < 4.9f) {
+                float highPow = 5.0f;
+                writeMem(wpn + OFF_WPN_CRIT_POWER, highPow);
+            }
+        }
+
+        // MultiDmg, Fast Attack, Attack Range, No Satiety Drain on AttackStorageData
         if (player) {
             uintptr_t atk = 0;
             if (readMem(player + OFF_LO_ATTACK_DATA, atk) && atk) {
@@ -471,6 +497,39 @@ int main(int argc, char** argv) {
                 float curMod = 0.0f;
                 if (readMem(atk + OFF_ATK_DMG_ADD_MOD, curMod) && fabsf(curMod - targetMod) > 0.5f) {
                     writeMem(atk + OFF_ATK_DMG_ADD_MOD, targetMod);
+                }
+
+                if (cfgBool("FAST_ATTACK", true)) {
+                    float t = 0.0f, tl = 0.0f, si = 0.0f;
+                    float fastT = 0.15f, fastSi = 0.05f;
+                    if (readMem(atk + OFF_ATK_TIME, t) && t > 0.16f) {
+                        writeMem(atk + OFF_ATK_TIME, fastT);
+                    }
+                    if (readMem(atk + OFF_ATK_TIME_LOOP, tl) && tl > 0.16f) {
+                        writeMem(atk + OFF_ATK_TIME_LOOP, fastT);
+                    }
+                    if (readMem(atk + OFF_ATK_SERIES_INTERVAL, si) && si > 0.06f) {
+                        writeMem(atk + OFF_ATK_SERIES_INTERVAL, fastSi);
+                    }
+                }
+
+                if (cfgBool("ATTACK_RANGE", true)) {
+                    float ed = 0.0f, dd = 0.0f;
+                    float longDist = 8.0f;
+                    if (readMem(atk + OFF_ATK_EST_DIST, ed) && ed < 7.5f) {
+                        writeMem(atk + OFF_ATK_EST_DIST, longDist);
+                    }
+                    if (readMem(atk + OFF_ATK_DASH_DIST, dd) && dd > 0.1f && dd < 7.5f) {
+                        writeMem(atk + OFF_ATK_DASH_DIST, longDist);
+                    }
+                }
+
+                if (cfgBool("NO_ATK_HUNGER", true)) {
+                    float sat = 0.0f;
+                    float zeroF = 0.0f;
+                    if (readMem(atk + OFF_ATK_SATIETY_RED, sat) && sat > 0.001f) {
+                        writeMem(atk + OFF_ATK_SATIETY_RED, zeroF);
+                    }
                 }
             }
         }
