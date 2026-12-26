@@ -27,8 +27,8 @@ std::atomic<bool> g_started{false};
 std::atomic<bool> g_autoDumped{false};
 std::atomic<bool> g_modStarted{false};
 
-int g_memFd = -1;
-int g_memErrno = 0;
+int g_pipeFd[2] = {-1, -1};
+std::mutex g_memMutex;
 
 // Snapshot of Survival RPG pointers for CMD:STATUS
 std::atomic<uintptr_t> g_dbgBc{0}, g_dbgMc{0}, g_dbgNeeds{0}, g_dbgPlayer{0}, g_dbgWpn{0}, g_dbgAtk{0};
@@ -56,15 +56,22 @@ inline uintptr_t untagPtr(uintptr_t addr) {
 template <typename T>
 bool readMem(uintptr_t addr, T& out) {
     uintptr_t clean = untagPtr(addr);
-    if (g_memFd < 0 || clean < 0x10000000ULL || clean > 0x0000800000000000ULL) return false;
-    return pread64(g_memFd, &out, sizeof(T), static_cast<off64_t>(clean)) == sizeof(T);
+    if (g_pipeFd[0] < 0 || clean < 0x10000000ULL || clean > 0x0000800000000000ULL) return false;
+    std::lock_guard<std::mutex> lk(g_memMutex);
+    if (write(g_pipeFd[1], reinterpret_cast<const void*>(clean), sizeof(T)) != static_cast<ssize_t>(sizeof(T))) {
+        return false;
+    }
+    return read(g_pipeFd[0], &out, sizeof(T)) == static_cast<ssize_t>(sizeof(T));
 }
 
 template <typename T>
 bool writeMem(uintptr_t addr, const T& val) {
     uintptr_t clean = untagPtr(addr);
-    if (g_memFd < 0 || clean < 0x10000000ULL || clean > 0x0000800000000000ULL) return false;
-    return pwrite64(g_memFd, &val, sizeof(T), static_cast<off64_t>(clean)) == sizeof(T);
+    if (g_pipeFd[0] < 0 || clean < 0x10000000ULL || clean > 0x0000800000000000ULL) return false;
+    T dummy{};
+    if (!readMem(clean, dummy)) return false;
+    memcpy(reinterpret_cast<void*>(clean), &val, sizeof(T));
+    return true;
 }
 
 bool cfgBool(const char* key, bool defVal) {
@@ -297,10 +304,10 @@ void* modThread(void*) {
         usleep(40000); // 25 Hz
         ticks++;
         uintptr_t il2cppBase = findSelfModuleBase("libil2cpp.so");
-        if (!il2cppBase || g_memFd < 0) {
+        if (!il2cppBase || g_pipeFd[0] < 0) {
             if (ticks % 75 == 1 && g_sockFd >= 0) {
-                sendLog("[SRPG] wait il2cpp=0x%lx memFd=%d err=%d",
-                        static_cast<unsigned long>(il2cppBase), g_memFd, g_memErrno);
+                sendLog("[SRPG] wait il2cpp=0x%lx pipe=%d",
+                        static_cast<unsigned long>(il2cppBase), g_pipeFd[0]);
             }
             continue;
         }
@@ -625,10 +632,10 @@ void handleIncomingCommand(const std::string& cmd, const std::string& pkg, uintp
         }
     } else if (cmd == "CMD:STATUS") {
         bool apiOk = (il2cppBase != 0) && g_il2cpp.resolve();
-        sendLog("[LibToolBridge] pid=%d pkg=%s il2cpp=0x%lx api=%s memFd=%d(err=%d)",
+        sendLog("[LibToolBridge] pid=%d pkg=%s il2cpp=0x%lx api=%s pipe=%d",
                 static_cast<int>(getpid()), pkg.c_str(),
                 static_cast<unsigned long>(il2cppBase), apiOk ? "READY" : "STRIPPED",
-                g_memFd, g_memErrno);
+                g_pipeFd[0]);
         sendLog("[SRPG] bc=0x%lx mc=0x%lx needs=0x%lx p=0x%lx wpn=0x%lx atk=0x%lx",
                 static_cast<unsigned long>(g_dbgBc.load()),
                 static_cast<unsigned long>(g_dbgMc.load()),
@@ -672,11 +679,7 @@ void* bridgeThread(void*) {
         return nullptr;
     }
 
-    g_memFd = open("/proc/self/mem", O_RDWR);
-    if (g_memFd < 0) {
-        g_memErrno = errno;
-        g_memFd = open("/proc/self/mem", O_RDONLY);
-    }
+    pipe(g_pipeFd);
 
     uintptr_t lastIl2cpp = 0;
     std::string rxBuf;
