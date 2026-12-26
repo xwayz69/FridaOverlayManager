@@ -52,6 +52,7 @@ std::unordered_map<std::string, std::string> g_cfg = {
     {"FAST_LOOT", "false"},
     {"ONE_HIT_KILL", "false"},
     {"FAST_MOVE", "false"},
+    {"FAST_CRAFT", "true"},
     {"AUTO_SHOOT_GOAL", "false"},
     {"UNLI_STAMINA_SKILL", "false"},
     {"UNLI_SPRINT", "false"},
@@ -151,6 +152,7 @@ namespace srpg {
 constexpr uintptr_t OFF_BATTLECTRL_SLOT      = 0x4726908;
 constexpr uintptr_t OFF_NEEDSCTRL_SLOT       = 0x4728560;
 constexpr uintptr_t OFF_MONSTERSCTRL_SLOT    = 0x4744090;
+constexpr uintptr_t OFF_STORAGEMGR_SLOT      = 0x47246E0;
 constexpr uintptr_t OFF_IL2CPP_STATIC        = 0xB8;
 
 constexpr uintptr_t OFF_NEEDS_LPP            = 0x20;
@@ -224,7 +226,7 @@ bool readMonoBehaviourPos(uintptr_t monoObj, float& outX, float& outY, float& ou
     uintptr_t nativeTrans = 0, hierarchy = 0;
     int32_t idx = -1;
     uintptr_t tArrOffUsed = 0x18, pArrOffUsed = 0x20;
-    for (uintptr_t goOff : {uintptr_t(0x28), uintptr_t(0x38), uintptr_t(0x30)}) {
+    for (uintptr_t goOff : {uintptr_t(0x20), uintptr_t(0x28), uintptr_t(0x38), uintptr_t(0x18), uintptr_t(0x40), uintptr_t(0x30)}) {
         uintptr_t nativeGo = 0;
         if (!readMem(nativeMono + goOff, nativeGo) || untagPtr(nativeGo) < 0x10000000ULL || (untagPtr(nativeGo) & 7ULL) != 0) continue;
         for (uintptr_t caOff : {uintptr_t(0x30), uintptr_t(0x38), uintptr_t(0x28), uintptr_t(0x40), uintptr_t(0x48)}) {
@@ -350,7 +352,8 @@ uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz) 
 }
 
 void* modThread(void*) {
-    uintptr_t lastPlayer = 0, lastWpn = 0, lastNativeCam = 0, vpOffset = 0;
+    uintptr_t lastPlayer = 0, lastWpn = 0, lastNativeCam = 0, vpOffset = 0, lastCraftData = 0;
+    float baseCraftConst = 0.0f;
     int32_t baseMinDmg = 0, baseMaxDmg = 0;
     uint32_t ticks = 0;
 
@@ -452,6 +455,25 @@ void* modThread(void*) {
                     float instant = 0.05f;
                     writeMem(chestCtrl + OFF_CHEST_DURATION, instant);
                     writeMem(chestCtrl + OFF_CHEST_TIMER, instant);
+                }
+            }
+        }
+
+        // Fast Craft: reduce CraftSettingStorageData.WBCraftTimeConst by 85% (x0.15)
+        uintptr_t sm = readSingleton(il2cppBase, OFF_STORAGEMGR_SLOT);
+        if (sm) {
+            uintptr_t ak = 0, craftData = 0;
+            if (readMem(sm + 0x1A8, ak) && ak && readMem(ak + 0x18, craftData) && craftData) {
+                if (craftData != lastCraftData) {
+                    lastCraftData = craftData;
+                    readMem(craftData + 0x14, baseCraftConst);
+                }
+                if (baseCraftConst > 0.001f) {
+                    float targetConst = cfgBool("FAST_CRAFT", true) ? (baseCraftConst * 0.15f) : baseCraftConst;
+                    float curConst = 0.0f;
+                    if (readMem(craftData + 0x14, curConst) && fabsf(curConst - targetConst) > 0.001f) {
+                        writeMem(craftData + 0x14, targetConst);
+                    }
                 }
             }
         }

@@ -220,10 +220,23 @@ void RenderUI() {
         ImGui::SameLine();
     }
     ImGuiIO& io = ImGui::GetIO();
-    ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.0f, 1.0f), "MaximGimang  |  %.0f FPS", io.Framerate);
+    ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.0f, 1.0f), "MaximGimang | %.0f FPS", io.Framerate);
+    float stopW = 62.0f * g_Scale;
+    float availHeader = ImGui::GetContentRegionAvail().x;
+    if (availHeader > stopW + 8.0f * g_Scale) {
+        ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - stopW);
+    } else {
+        ImGui::SameLine();
+    }
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.12f, 0.12f, 1.0f));
+    if (ImGui::Button("Stop", ImVec2(stopW, 0))) {
+        std::lock_guard<std::mutex> lk(g_BridgeMutex);
+        pushEventLocked("STOP");
+    }
+    ImGui::PopStyleColor();
     ImGui::Separator();
 
-    const float footerH = 38.0f * g_Scale;
+    const float footerH = 0.0f;
     if (ImGui::BeginTabBar("##MaximTabs")) {
         if (ImGui::BeginTabItem("ESP")) {
             ImGui::BeginChild("##EspBody", ImVec2(0, -footerH), false);
@@ -301,15 +314,6 @@ void RenderUI() {
         }
         ImGui::EndTabBar();
     }
-
-    // Footer button: Stop (toggles apply immediately; click Maxim logo or X to minimize)
-    ImGui::Separator();
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.12f, 0.12f, 1.0f));
-    if (ImGui::Button("Stop", ImVec2(-1.0f, 0))) {
-        std::lock_guard<std::mutex> lk(g_BridgeMutex);
-        pushEventLocked("STOP");
-    }
-    ImGui::PopStyleColor();
 
     ImGui::End();
 }

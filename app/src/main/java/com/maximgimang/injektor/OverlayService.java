@@ -876,6 +876,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("GOD_MODE", "false");
                 jsConfigMap.put("FAST_LOOT", "false");
                 jsConfigMap.put("FAST_MOVE", "false");
+                jsConfigMap.put("FAST_CRAFT", "true");
                 jsConfigMap.put("ONE_HIT_KILL", "false");
             } else if (scriptPath.toLowerCase().contains("cos") || scriptPath.toLowerCase().contains("survival")) {
                 jsConfigMap.put("ESP_OVERLAY", "true");
@@ -937,9 +938,10 @@ public class OverlayService extends Service {
                     jsConfigMap.put("NO_ATK_HUNGER", "true");
                     jsConfigMap.put("CRIT_BOOST", "true");
                     jsConfigMap.put("UNLI_DURABLE", "true");
-                    jsConfigMap.put("GOD_MODE", "true");
-                    jsConfigMap.put("UNLI_HUNGER_THIRST", "true");
-                    jsConfigMap.put("FAST_LOOT", "true");
+                    jsConfigMap.put("GOD_MODE", "false");
+                    jsConfigMap.put("FAST_LOOT", "false");
+                    jsConfigMap.put("FAST_MOVE", "false");
+                    jsConfigMap.put("FAST_CRAFT", "true");
                     jsConfigMap.put("ONE_HIT_KILL", "false");
                 }
             }
