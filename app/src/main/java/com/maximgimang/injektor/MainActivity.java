@@ -203,6 +203,9 @@ public class MainActivity extends Activity {
         addCatalogCard(catList, "Survival RPG (Multi Space)", "com.multi.space.bridge",
                 "asset://libTool.so", true, "NON-ROOT",
                 "ESP, MultiDmg, Fast Attack, Range, Crit Boost, Unli Durable");
+        addCatalogCard(catList, "Rumble Stars / CR Game (Multi Space)", "com.moco.crgame",
+                "asset://libTool.so", true, "NON-ROOT",
+                "Auto Shoot Goal, Unli Stamina, Unli Sprint (libTool.so)");
         addCatalogCard(catList, "Survival RPG: Island Escape", "com.action.survival.craft.rpg",
                 "asset://libmod_survivalrpg_ext.so", false, "ROOT",
                 "ESP, MultiDmg, Fast Attack, Range, Crit Boost, Unli Durable");
@@ -537,7 +540,7 @@ public class MainActivity extends Activity {
         startNrBtn.setBackground(bg(0xFF16A34A, 0, 8));
         startNrBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                startNonRootBridgeOverlay();
+                startNonRootBridgeOverlay("com.multi.space.bridge");
             }
         });
         LinearLayout.LayoutParams snlp = new LinearLayout.LayoutParams(-1, dp(50));
@@ -903,7 +906,7 @@ public class MainActivity extends Activity {
         launchBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (isNonRoot) {
-                    startNonRootBridgeOverlay();
+                    startNonRootBridgeOverlay(pkg);
                 } else {
                     startCatalogRootMod(pkg, script, title);
                 }
@@ -954,14 +957,14 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void startNonRootBridgeOverlay() {
+    private void startNonRootBridgeOverlay(String pkg) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             requestOverlayPerm();
             Toast.makeText(this, "Aktifkan izin Display over other apps dulu", Toast.LENGTH_LONG).show();
             return;
         }
         Intent i = new Intent(this, OverlayService.class);
-        i.putExtra(OverlayService.EXTRA_PKG, "com.multi.space.bridge");
+        i.putExtra(OverlayService.EXTRA_PKG, pkg);
         i.putExtra(OverlayService.EXTRA_PID, 0);
         i.putExtra(OverlayService.EXTRA_SCRIPT, "asset://libTool.so");
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
