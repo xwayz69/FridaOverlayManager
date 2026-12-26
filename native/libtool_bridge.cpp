@@ -316,11 +316,21 @@ void* bridgeThread(void*) {
     sleep(2);
 
     std::string pkg = getSelfPackage();
+    if (pkg.rfind("com.google.android.gms", 0) == 0 ||
+        pkg.rfind("com.android.vending", 0) == 0 ||
+        pkg.rfind("com.sherrytse.parallel", 0) == 0) {
+        return nullptr;
+    }
+
     uintptr_t lastIl2cpp = 0;
     std::string rxBuf;
 
     while (true) {
         uintptr_t il2cppBase = findSelfModuleBase("libil2cpp.so");
+        if (il2cppBase == 0) {
+            usleep(500000);
+            continue;
+        }
 
         {
             std::lock_guard<std::mutex> lk(g_sockMutex);
