@@ -52,6 +52,7 @@ std::unordered_map<std::string, std::string> g_cfg = {
     {"UNLI_HUNGER_THIRST", "false"},
     {"FAST_LOOT", "false"},
     {"ONE_HIT_KILL", "false"},
+    {"FAST_MOVE", "false"},
     {"AUTO_SHOOT_GOAL", "false"},
     {"UNLI_STAMINA_SKILL", "false"},
     {"UNLI_SPRINT", "false"},
@@ -171,8 +172,12 @@ constexpr uintptr_t OFF_MC_LIST              = 0x20;
 
 constexpr uintptr_t OFF_LO_ATTACK_DATA       = 0x100;
 constexpr uintptr_t OFF_PO_CAMERA            = 0x1F0;
+constexpr uintptr_t OFF_PO_PLAYER_CTRL       = 0x208;
 constexpr uintptr_t OFF_PO_CHEST_CTRL        = 0x220;
 constexpr uintptr_t OFF_PO_WEAPON_DATA       = 0x2F0;
+
+constexpr uintptr_t OFF_PC_MOVE_HELPER       = 0x38;
+constexpr uintptr_t OFF_MH_SPEED             = 0x20;
 
 constexpr uintptr_t OFF_CHEST_OPENING        = 0x28;
 constexpr uintptr_t OFF_CHEST_TIMER          = 0x40;
@@ -220,10 +225,10 @@ bool readMonoBehaviourPos(uintptr_t monoObj, float& outX, float& outY, float& ou
     uintptr_t nativeTrans = 0, hierarchy = 0;
     int32_t idx = -1;
     uintptr_t tArrOffUsed = 0x18, pArrOffUsed = 0x20;
-    for (uintptr_t goOff : {uintptr_t(0x30), uintptr_t(0x28), uintptr_t(0x38), uintptr_t(0x40)}) {
+    for (uintptr_t goOff : {uintptr_t(0x30), uintptr_t(0x28), uintptr_t(0x38)}) {
         uintptr_t nativeGo = 0;
         if (!readMem(nativeMono + goOff, nativeGo) || untagPtr(nativeGo) < 0x10000000ULL) continue;
-        for (uintptr_t caOff : {uintptr_t(0x30), uintptr_t(0x38), uintptr_t(0x28), uintptr_t(0x40)}) {
+        for (uintptr_t caOff : {uintptr_t(0x30), uintptr_t(0x38), uintptr_t(0x28)}) {
             uintptr_t compArr = 0;
             if (!readMem(nativeGo + caOff, compArr) || untagPtr(compArr) < 0x10000000ULL) continue;
             for (uintptr_t cpOff : {uintptr_t(0x08), uintptr_t(0x10), uintptr_t(0x00), uintptr_t(0x18)}) {
@@ -234,23 +239,37 @@ bool readMonoBehaviourPos(uintptr_t monoObj, float& outX, float& outY, float& ou
                     int32_t i = -1;
                     if (!readMem(candTrans + taOff, h) || untagPtr(h) < 0x10000000ULL) continue;
                     if (!readMem(candTrans + taOff + 8, i) || i < 0 || i >= 65536) continue;
-                    const uintptr_t pairs[4][2] = {{0x18, 0x20}, {0x10, 0x18}, {0x20, 0x28}, {0x28, 0x30}};
-                    for (int pi = 0; pi < 4; pi++) {
-                        uintptr_t tArr = 0, pArr = 0;
-                        if (readMem(h + pairs[pi][0], tArr) && untagPtr(tArr) >= 0x10000000ULL &&
-                            readMem(h + pairs[pi][1], pArr) && untagPtr(pArr) >= 0x10000000ULL) {
-                            TrsX testTrs{};
-                            if (readMem(tArr + static_cast<uintptr_t>(i) * sizeof(TrsX), testTrs) &&
-                                isfinite(testTrs.px) && isfinite(testTrs.py) && isfinite(testTrs.pz) &&
-                                fabsf(testTrs.px) < 100000.0f && fabsf(testTrs.pz) < 100000.0f &&
-                                fabsf(testTrs.sx) > 0.001f && fabsf(testTrs.sx) < 100.0f) {
-                                nativeTrans = candTrans;
-                                hierarchy = h;
-                                idx = i;
-                                tArrOffUsed = pairs[pi][0];
-                                pArrOffUsed = pairs[pi][1];
+                    for (uintptr_t tOff = 0x08; tOff <= 0x48; tOff += 8) {
+                        uintptr_t tArr = 0;
+                        if (!readMem(h + tOff, tArr) || untagPtr(tArr) < 0x10000000ULL) continue;
+                        TrsX testTrs{};
+                        if (!readMem(tArr + static_cast<uintptr_t>(i) * sizeof(TrsX), testTrs)) continue;
+                        if (!isfinite(testTrs.px) || !isfinite(testTrs.py) || !isfinite(testTrs.pz)) continue;
+                        if (fabsf(testTrs.px) > 100000.0f || fabsf(testTrs.pz) > 100000.0f) continue;
+                        if (fabsf(testTrs.sx) < 0.01f || fabsf(testTrs.sx) > 50.0f) continue;
+                        float qNorm = testTrs.qx * testTrs.qx + testTrs.qy * testTrs.qy +
+                                      testTrs.qz * testTrs.qz + testTrs.qw * testTrs.qw;
+                        if (!isfinite(qNorm) || qNorm < 0.80f || qNorm > 1.25f) continue;
+
+                        uintptr_t foundPOff = 0;
+                        for (uintptr_t pOff = 0x08; pOff <= 0x50; pOff += 8) {
+                            if (pOff == tOff) continue;
+                            uintptr_t pArr = 0;
+                            if (!readMem(h + pOff, pArr) || untagPtr(pArr) < 0x10000000ULL) continue;
+                            int32_t testP = -2;
+                            if (readMem(pArr + static_cast<uintptr_t>(i) * 4, testP) &&
+                                testP >= -1 && testP < 65536) {
+                                foundPOff = pOff;
                                 break;
                             }
+                        }
+                        if (foundPOff != 0) {
+                            nativeTrans = candTrans;
+                            hierarchy = h;
+                            idx = i;
+                            tArrOffUsed = tOff;
+                            pArrOffUsed = foundPOff;
+                            break;
                         }
                     }
                     if (nativeTrans) break;
@@ -455,6 +474,19 @@ void* modThread(void*) {
                     float instant = 0.05f;
                     writeMem(chestCtrl + OFF_CHEST_DURATION, instant);
                     writeMem(chestCtrl + OFF_CHEST_TIMER, instant);
+                }
+            }
+        }
+
+        // Fast Move (PlayerController -> JKLCKLANFAG.HGECPLPNHDK)
+        if (player && cfgBool("FAST_MOVE", false)) {
+            uintptr_t pc = 0, mh = 0;
+            if (readMem(player + OFF_PO_PLAYER_CTRL, pc) && pc &&
+                readMem(pc + OFF_PC_MOVE_HELPER, mh) && mh) {
+                float curSpd = 0.0f;
+                if (readMem(mh + OFF_MH_SPEED, curSpd) && curSpd > 0.1f && curSpd < 12.0f) {
+                    float fastSpd = 12.0f;
+                    writeMem(mh + OFF_MH_SPEED, fastSpd);
                 }
             }
         }

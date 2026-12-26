@@ -374,7 +374,7 @@ public class OverlayService extends Service {
         jsMenuContainer = new LinearLayout(this);
         jsMenuContainer.setOrientation(LinearLayout.VERTICAL);
         jsScroll.addView(jsMenuContainer);
-        tabJs.addView(jsScroll, new LinearLayout.LayoutParams(dp(260), dp(190)));
+        tabJs.addView(jsScroll, new LinearLayout.LayoutParams(dp(260), dp(245)));
         tabJs.setVisibility(View.GONE);
         panel.addView(tabJs);
 
@@ -815,6 +815,7 @@ public class OverlayService extends Service {
                 jsConfigMap.put("GOD_MODE", "true");
                 jsConfigMap.put("UNLI_HUNGER_THIRST", "true");
                 jsConfigMap.put("FAST_LOOT", "true");
+                jsConfigMap.put("FAST_MOVE", "true");
                 jsConfigMap.put("ONE_HIT_KILL", "false");
             } else if (scriptPath.toLowerCase().contains("libtool")) {
                 if (targetPkg != null && targetPkg.toLowerCase().contains("crgame")) {
