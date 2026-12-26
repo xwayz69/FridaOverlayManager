@@ -639,9 +639,25 @@ public class OverlayService extends Service {
 
     private void startImGuiEventPoller() {
         mainHandler.postDelayed(new Runnable() {
+            private boolean wasGameMinimized = false;
             @Override
             public void run() {
                 if (!running) return;
+                // Auto-hide overlay when game is minimized, show again when game returns
+                String fg = ModAccessibilityService.currentForegroundPkg;
+                if (targetPkg != null && !targetPkg.isEmpty() && fg != null && !fg.isEmpty()) {
+                    boolean inGameOrApp = fg.equals(targetPkg) || fg.equals(getPackageName());
+                    if (!inGameOrApp && !wasGameMinimized) {
+                        wasGameMinimized = true;
+                        if (menuRoot != null) menuRoot.setVisibility(View.GONE);
+                        if (imguiView != null) imguiView.setVisibility(View.GONE);
+                        if (espView != null) espView.setVisibility(View.GONE);
+                    } else if (inGameOrApp && wasGameMinimized) {
+                        wasGameMinimized = false;
+                        if (menuRoot != null) menuRoot.setVisibility(View.VISIBLE);
+                        if (espView != null) espView.setVisibility(View.VISIBLE);
+                    }
+                }
                 try {
                     String evs = com.aide.imgui.ImGuiGLSurfaceView.nativePollEvents();
                     if (evs != null && !evs.isEmpty()) {
@@ -1496,6 +1512,10 @@ public class OverlayService extends Service {
                 updateEspWindowBounds(hasEspEntities || fv > 0.005f);
                 if (espView != null) espView.setFovRadius(fv);
             } catch (Exception ignored) {}
+        } else if (line.equals("EVENT:GAME_CLOSED")) {
+            appendLog("[Bridge] Game ditutup, menghentikan overlay...");
+            stopFridaProcessAsync();
+            stopSelf();
         } else if (line.startsWith("LOG:")) {
             appendLog(line.substring(4));
         }

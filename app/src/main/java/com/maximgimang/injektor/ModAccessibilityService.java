@@ -6,6 +6,7 @@ import android.view.accessibility.AccessibilityEvent;
 public class ModAccessibilityService extends AccessibilityService {
     public static volatile ModAccessibilityService instance = null;
     public static volatile Runnable onConnectedCallback = null;
+    public static volatile String currentForegroundPkg = "";
 
     @Override
     protected void onServiceConnected() {
@@ -17,6 +18,12 @@ public class ModAccessibilityService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event != null && event.getPackageName() != null) {
+            String pkg = event.getPackageName().toString();
+            if (!pkg.isEmpty() && !pkg.equals("com.android.systemui") && !pkg.equals("android")) {
+                currentForegroundPkg = pkg;
+            }
+        }
     }
 
     @Override

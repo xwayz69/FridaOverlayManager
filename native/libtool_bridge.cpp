@@ -354,6 +354,7 @@ uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz) 
 void* modThread(void*) {
     uintptr_t lastPlayer = 0, lastWpn = 0, lastNativeCam = 0, vpOffset = 0, lastCraftData = 0;
     float baseCraftConst = 0.0f;
+    bool logCraft = false;
     int32_t baseMinDmg = 0, baseMaxDmg = 0;
     uint32_t ticks = 0;
 
@@ -473,6 +474,10 @@ void* modThread(void*) {
                     float curConst = 0.0f;
                     if (readMem(craftData + 0x14, curConst) && fabsf(curConst - targetConst) > 0.001f) {
                         writeMem(craftData + 0x14, targetConst);
+                        if (!logCraft && cfgBool("FAST_CRAFT", true)) {
+                            logCraft = true;
+                            sendLog("[SRPG] FAST_CRAFT: AKTIF (%.2f -> %.2f)", baseCraftConst, targetConst);
+                        }
                     }
                 }
             }

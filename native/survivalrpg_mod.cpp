@@ -3,6 +3,7 @@
 #include <math.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -447,10 +448,17 @@ int main(int argc, char** argv) {
     uintptr_t vpOffset = 0, lastNativeCam = 0;
     uintptr_t lastCraftData = 0;
     float baseCraftConst = 0.0f;
+    bool logDur = false, logDmg = false, logCrit = false, logAtk = false, logRange = false,
+         logNoHung = false, logGod = false, logLoot = false, logMove = false, logCraft = false;
 
     while (true) {
         usleep(33333); // ~30 Hz
         ticks++;
+        if (kill(g_pid, 0) != 0) {
+            sendBridgeLine("EVENT:GAME_CLOSED");
+            usleep(100000);
+            break;
+        }
 
         uintptr_t bc = readSingleton(il2cppBase, OFF_BATTLECTRL_SLOT);
         uintptr_t mc = readSingleton(il2cppBase, OFF_MONSTERSCTRL_SLOT);
@@ -519,6 +527,7 @@ int main(int argc, char** argv) {
                 int32_t full = 100;
                 writeMem(wpn + OFF_WPN_DURABILITY, full);
             }
+            if (!logDur) { logDur = true; sendBridgeLine("LOG:[SRPG] UNLI_DURABLE: AKTIF"); }
         }
 
         // MultiDmg / OneHitKill: boost both WeaponStorageData and AttackStorageData.DamageAddMod
@@ -532,6 +541,12 @@ int main(int argc, char** argv) {
             if (readMem(wpn + OFF_WPN_MAX_DMG, curMax) && curMax != targetMax) {
                 writeMem(wpn + OFF_WPN_MIN_DMG, targetMin);
                 writeMem(wpn + OFF_WPN_MAX_DMG, targetMax);
+                if (!logDmg && mult > 1.0f) {
+                    logDmg = true;
+                    char b[96];
+                    snprintf(b, sizeof(b), "LOG:[SRPG] MULTIDMG: AKTIF (%d-%d, x%.0f)", targetMin, targetMax, mult);
+                    sendBridgeLine(b);
+                }
             }
         }
 
@@ -541,6 +556,12 @@ int main(int argc, char** argv) {
             if (readMem(pcf + OFF_PCF_CUR_HP, curHp) && readMem(pcf + OFF_PCF_MAX_HP, maxHp) &&
                 maxHp > 0 && curHp < maxHp) {
                 writeMem(pcf + OFF_PCF_CUR_HP, maxHp);
+                if (!logGod) {
+                    logGod = true;
+                    char b[80];
+                    snprintf(b, sizeof(b), "LOG:[SRPG] GOD_MODE: AKTIF (HP=%d)", maxHp);
+                    sendBridgeLine(b);
+                }
             }
         }
 
@@ -553,6 +574,7 @@ int main(int argc, char** argv) {
                     float instant = 0.05f;
                     writeMem(chestCtrl + OFF_CHEST_DURATION, instant);
                     writeMem(chestCtrl + OFF_CHEST_TIMER, instant);
+                    if (!logLoot) { logLoot = true; sendBridgeLine("LOG:[SRPG] FAST_LOOT: AKTIF (0.05s)"); }
                 }
             }
         }
@@ -571,6 +593,12 @@ int main(int argc, char** argv) {
                     float curConst = 0.0f;
                     if (readMem(craftData + 0x14, curConst) && fabsf(curConst - targetConst) > 0.001f) {
                         writeMem(craftData + 0x14, targetConst);
+                        if (!logCraft && cfgBool("FAST_CRAFT", true)) {
+                            logCraft = true;
+                            char b[96];
+                            snprintf(b, sizeof(b), "LOG:[SRPG] FAST_CRAFT: AKTIF (%.2f -> %.2f)", baseCraftConst, targetConst);
+                            sendBridgeLine(b);
+                        }
                     }
                 }
             }
@@ -585,6 +613,7 @@ int main(int argc, char** argv) {
                 if (readMem(mh + OFF_MH_SPEED, curSpd) && curSpd > 0.1f && curSpd < 12.0f) {
                     float fastSpd = 12.0f;
                     writeMem(mh + OFF_MH_SPEED, fastSpd);
+                    if (!logMove) { logMove = true; sendBridgeLine("LOG:[SRPG] FAST_MOVE: AKTIF (spd=12.0)"); }
                 }
             }
         }
@@ -599,11 +628,13 @@ int main(int argc, char** argv) {
                 float highPow = 5.0f;
                 writeMem(wpn + OFF_WPN_CRIT_POWER, highPow);
             }
+            if (!logCrit) { logCrit = true; sendBridgeLine("LOG:[SRPG] CRIT_BOOST: AKTIF (100% / 5x)"); }
         }
         if (wpn && cfgBool("ATTACK_RANGE", true)) {
             float tr = 0.0f, longRange = 8.0f;
             if (readMem(wpn + OFF_WPN_TARGET_RANGE, tr) && tr < 7.5f) {
                 writeMem(wpn + OFF_WPN_TARGET_RANGE, longRange);
+                if (!logRange) { logRange = true; sendBridgeLine("LOG:[SRPG] ATTACK_RANGE: AKTIF (8.0)"); }
             }
         }
 
