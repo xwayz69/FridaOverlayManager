@@ -26,6 +26,7 @@ constexpr int BRIDGE_PORT = 27055;
 std::atomic<bool> g_started{false};
 std::atomic<bool> g_autoDumped{false};
 std::atomic<bool> g_modStarted{false};
+std::atomic<bool> g_bridgeAuthorized{false};
 
 int g_pipeFd[2] = {-1, -1};
 std::mutex g_memMutex;
@@ -38,18 +39,18 @@ int g_sockFd = -1;
 
 std::mutex g_cfgMutex;
 std::unordered_map<std::string, std::string> g_cfg = {
-    {"ESP_OVERLAY", "true"},
+    {"ESP_OVERLAY", "false"},
     {"ESP_MAX_DISTANCE", "100.0"},
-    {"MULTIDMG", "true"},
+    {"MULTIDMG", "false"},
     {"DAMAGE_MULT", "10.0"},
-    {"FAST_ATTACK", "true"},
-    {"ATTACK_RANGE", "true"},
-    {"NO_ATK_HUNGER", "true"},
-    {"CRIT_BOOST", "true"},
-    {"UNLI_DURABLE", "true"},
-    {"AUTO_SHOOT_GOAL", "true"},
-    {"UNLI_STAMINA_SKILL", "true"},
-    {"UNLI_SPRINT", "true"},
+    {"FAST_ATTACK", "false"},
+    {"ATTACK_RANGE", "false"},
+    {"NO_ATK_HUNGER", "false"},
+    {"CRIT_BOOST", "false"},
+    {"UNLI_DURABLE", "false"},
+    {"AUTO_SHOOT_GOAL", "false"},
+    {"UNLI_STAMINA_SKILL", "false"},
+    {"UNLI_SPRINT", "false"},
 };
 
 inline uintptr_t untagPtr(uintptr_t addr) {
@@ -306,6 +307,7 @@ void* modThread(void*) {
     while (true) {
         usleep(40000); // 25 Hz
         ticks++;
+        if (!g_bridgeAuthorized.load()) continue;
         uintptr_t il2cppBase = findSelfModuleBase("libil2cpp.so");
         if (!il2cppBase || g_pipeFd[0] < 0) {
             if (ticks % 75 == 1 && g_sockFd >= 0) {
@@ -589,6 +591,7 @@ void* modThread(void*) {
     while (true) {
         usleep(33000); // ~30 Hz
         ticks++;
+        if (!g_bridgeAuthorized.load()) continue;
         uintptr_t il2cppBase = findSelfModuleBase("libil2cpp.so");
         if (!il2cppBase || g_pipeFd[0] < 0) continue;
 
@@ -791,6 +794,7 @@ void handleIncomingCommand(const std::string& cmd, const std::string& pkg, uintp
         if (eq != std::string::npos) {
             std::lock_guard<std::mutex> lk(g_cfgMutex);
             g_cfg[kv.substr(0, eq)] = kv.substr(eq + 1);
+            g_bridgeAuthorized.store(true);
         }
     } else if (cmd.rfind("CMD:BATCH:", 0) == 0) {
         std::string rest = cmd.substr(10);
@@ -804,6 +808,7 @@ void handleIncomingCommand(const std::string& cmd, const std::string& pkg, uintp
             if (semi == std::string::npos) break;
             pos = semi + 1;
         }
+        g_bridgeAuthorized.store(true);
     } else if (cmd == "CMD:STATUS") {
         bool apiOk = (il2cppBase != 0) && g_il2cpp.resolve();
         sendLog("[LibToolBridge] pid=%d pkg=%s il2cpp=0x%lx api=%s pipe=%d",
@@ -916,6 +921,7 @@ void* bridgeThread(void*) {
                     if (!line.empty()) handleIncomingCommand(line, pkg, il2cppBase);
                 }
             } else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+                g_bridgeAuthorized.store(false);
                 std::lock_guard<std::mutex> lk(g_sockMutex);
                 if (g_sockFd == curFd) {
                     close(g_sockFd);
