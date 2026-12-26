@@ -48,6 +48,10 @@ std::unordered_map<std::string, std::string> g_cfg = {
     {"NO_ATK_HUNGER", "false"},
     {"CRIT_BOOST", "false"},
     {"UNLI_DURABLE", "false"},
+    {"GOD_MODE", "false"},
+    {"UNLI_HUNGER_THIRST", "false"},
+    {"FAST_LOOT", "false"},
+    {"ONE_HIT_KILL", "false"},
     {"AUTO_SHOOT_GOAL", "false"},
     {"UNLI_STAMINA_SKILL", "false"},
     {"UNLI_SPRINT", "false"},
@@ -149,10 +153,16 @@ constexpr uintptr_t OFF_NEEDSCTRL_SLOT       = 0x4728560;
 constexpr uintptr_t OFF_MONSTERSCTRL_SLOT    = 0x4744090;
 constexpr uintptr_t OFF_IL2CPP_STATIC        = 0xB8;
 
+constexpr uintptr_t OFF_NEEDS_LPP            = 0x20;
 constexpr uintptr_t OFF_NEEDS_PCF            = 0x28;
 constexpr uintptr_t OFF_PCF_LIVE_OBJ         = 0x50;
+constexpr uintptr_t OFF_PCF_CUR_HP           = 0x64;
+constexpr uintptr_t OFF_PCF_MAX_HP           = 0x68;
+constexpr uintptr_t OFF_ACF_OBSCURED         = 0x28;
 
 constexpr uintptr_t OFF_BC_CAMERA            = 0x48;
+constexpr uintptr_t OFF_BC_MAIN_CAM_CTRL     = 0x50;
+constexpr uintptr_t OFF_MCC_CAMERA           = 0x28;
 constexpr uintptr_t OFF_BC_CAMERA_ALT        = 0x60;
 constexpr uintptr_t OFF_BC_PLAYER_LIST       = 0x88;
 constexpr uintptr_t OFF_BC_PLAYER            = 0x90;
@@ -161,7 +171,12 @@ constexpr uintptr_t OFF_MC_LIST              = 0x20;
 
 constexpr uintptr_t OFF_LO_ATTACK_DATA       = 0x100;
 constexpr uintptr_t OFF_PO_CAMERA            = 0x1F0;
+constexpr uintptr_t OFF_PO_CHEST_CTRL        = 0x220;
 constexpr uintptr_t OFF_PO_WEAPON_DATA       = 0x2F0;
+
+constexpr uintptr_t OFF_CHEST_OPENING        = 0x28;
+constexpr uintptr_t OFF_CHEST_TIMER          = 0x40;
+constexpr uintptr_t OFF_CHEST_DURATION       = 0x44;
 
 constexpr uintptr_t OFF_WPN_MIN_DMG          = 0x58;
 constexpr uintptr_t OFF_WPN_MAX_DMG          = 0x5C;
@@ -203,14 +218,14 @@ bool readMonoBehaviourPos(uintptr_t monoObj, float& outX, float& outY, float& ou
 
     uintptr_t nativeTrans = 0, hierarchy = 0;
     int32_t idx = -1;
-    for (uintptr_t goOff : {uintptr_t(0x30), uintptr_t(0x28), uintptr_t(0x38)}) {
+    for (uintptr_t goOff : {uintptr_t(0x30), uintptr_t(0x28), uintptr_t(0x38), uintptr_t(0x40)}) {
         uintptr_t nativeGo = 0;
         if (!readMem(nativeMono + goOff, nativeGo) || untagPtr(nativeGo) < 0x10000000ULL) continue;
-        for (uintptr_t caOff : {uintptr_t(0x30), uintptr_t(0x38), uintptr_t(0x28)}) {
+        for (uintptr_t caOff : {uintptr_t(0x30), uintptr_t(0x38), uintptr_t(0x28), uintptr_t(0x40)}) {
             uintptr_t compArr = 0, candTrans = 0;
             if (!readMem(nativeGo + caOff, compArr) || untagPtr(compArr) < 0x10000000ULL) continue;
             if (!readMem(compArr + 0x08, candTrans) || untagPtr(candTrans) < 0x10000000ULL) continue;
-            for (uintptr_t taOff : {uintptr_t(0x38), uintptr_t(0x40), uintptr_t(0x30)}) {
+            for (uintptr_t taOff : {uintptr_t(0x38), uintptr_t(0x40), uintptr_t(0x30), uintptr_t(0x48)}) {
                 uintptr_t h = 0;
                 int32_t i = -1;
                 if (readMem(candTrans + taOff, h) && untagPtr(h) >= 0x10000000ULL &&
@@ -276,15 +291,15 @@ bool projectWorld(const Mat4& vp, float x, float y, float z, float& outNx, float
 
 uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz) {
     if (!nativeCam || (fabsf(hx) < 0.01f && fabsf(hz) < 0.01f)) return 0;
-    for (uintptr_t off = 0x40; off <= 0x480; off += 4) {
+    for (uintptr_t off = 0x40; off <= 0x700; off += 4) {
         Mat4 mat{};
         if (!readMem(nativeCam + off, mat)) continue;
         if (fabsf(mat.m[3]) < 1e-4f && fabsf(mat.m[7]) < 1e-4f && fabsf(mat.m[11]) < 1e-4f) continue;
         float fx = 0, fy = 0, hxs = 0, hys = 0;
         if (!projectWorld(mat, hx, hy, hz, fx, fy) ||
             !projectWorld(mat, hx, hy + 1.8f, hz, hxs, hys)) continue;
-        if (fx < 0.25f || fx > 0.75f || fy < 0.25f || fy > 0.80f) continue;
-        if (hys >= fy - 0.015f || (fy - hys) > 0.30f || fabsf(hxs - fx) > 0.10f) continue;
+        if (fx < 0.15f || fx > 0.85f || fy < 0.15f || fy > 0.85f) continue;
+        if (hys >= fy - 0.005f || (fy - hys) > 0.45f || fabsf(hxs - fx) > 0.12f) continue;
         float x10 = 0, y10 = 0, z10x = 0, z10y = 0;
         if (!projectWorld(mat, hx + 5.0f, hy, hz, x10, y10) ||
             !projectWorld(mat, hx, hy, hz + 5.0f, z10x, z10y)) continue;
@@ -292,7 +307,7 @@ uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz) 
         float dx2 = z10x - fx, dy2 = z10y - fy;
         float d1 = sqrtf(dx1 * dx1 + dy1 * dy1);
         float d2 = sqrtf(dx2 * dx2 + dy2 * dy2);
-        if (d1 > 0.05f && d1 < 0.85f && d2 > 0.05f && d2 < 0.85f && fabsf(dx1 * dy2 - dy1 * dx2) > 0.005f) {
+        if (d1 > 0.03f && d1 < 0.95f && d2 > 0.03f && d2 < 0.95f && fabsf(dx1 * dy2 - dy1 * dx2) > 0.002f) {
             return off;
         }
     }
@@ -372,7 +387,8 @@ void* modThread(void*) {
         }
 
         if (wpn && baseMaxDmg > 0) {
-            float mult = cfgBool("MULTIDMG", true) ? cfgFloat("DAMAGE_MULT", 10.0f) : 1.0f;
+            float mult = cfgBool("ONE_HIT_KILL", false) ? 100.0f
+                       : (cfgBool("MULTIDMG", true) ? cfgFloat("DAMAGE_MULT", 10.0f) : 1.0f);
             if (mult < 1.0f) mult = 1.0f;
             int32_t targetMin = static_cast<int32_t>(baseMinDmg * mult);
             int32_t targetMax = static_cast<int32_t>(baseMaxDmg * mult);
@@ -380,6 +396,49 @@ void* modThread(void*) {
             if (readMem(wpn + OFF_WPN_MAX_DMG, curMax) && curMax != targetMax) {
                 writeMem(wpn + OFF_WPN_MIN_DMG, targetMin);
                 writeMem(wpn + OFF_WPN_MAX_DMG, targetMax);
+            }
+        }
+
+        // God Mode (Auto-Heal HP on PCFADMCMJKA)
+        if (pcf && cfgBool("GOD_MODE", false)) {
+            int32_t curHp = 0, maxHp = 0;
+            if (readMem(pcf + OFF_PCF_CUR_HP, curHp) && readMem(pcf + OFF_PCF_MAX_HP, maxHp) &&
+                maxHp > 0 && curHp < maxHp) {
+                writeMem(pcf + OFF_PCF_CUR_HP, maxHp);
+            }
+        }
+
+        // Unli Hunger, Thirst & Energy (ObscuredFloat on LPPKFANHGBI)
+        if (needs && cfgBool("UNLI_HUNGER_THIRST", false)) {
+            uintptr_t lpp = 0;
+            if (readMem(needs + OFF_NEEDS_LPP, lpp) && lpp) {
+                for (uintptr_t fOff : {uintptr_t(0x48), uintptr_t(0x50), uintptr_t(0x68), uintptr_t(0x70), uintptr_t(0x78), uintptr_t(0x80)}) {
+                    uintptr_t acf = 0;
+                    if (!readMem(lpp + fOff, acf) || !acf) continue;
+                    uint32_t key = 0;
+                    if (!readMem(acf + OFF_ACF_OBSCURED, key)) continue;
+                    float val = 100.0f;
+                    uint32_t bits = 0;
+                    memcpy(&bits, &val, 4);
+                    uint32_t hidden = bits ^ key;
+                    uint8_t active = 1;
+                    writeMem(acf + OFF_ACF_OBSCURED + 0x04, hidden);
+                    writeMem(acf + OFF_ACF_OBSCURED + 0x10, val);
+                    writeMem(acf + OFF_ACF_OBSCURED + 0x14, active);
+                }
+            }
+        }
+
+        // Fast Loot (Instant Chest / Loot opening)
+        if (player && cfgBool("FAST_LOOT", false)) {
+            uintptr_t chestCtrl = 0;
+            if (readMem(player + OFF_PO_CHEST_CTRL, chestCtrl) && chestCtrl) {
+                uint8_t opening = 0;
+                if (readMem(chestCtrl + OFF_CHEST_OPENING, opening) && opening != 0) {
+                    float instant = 0.05f;
+                    writeMem(chestCtrl + OFF_CHEST_DURATION, instant);
+                    writeMem(chestCtrl + OFF_CHEST_TIMER, instant);
+                }
             }
         }
 
@@ -399,7 +458,8 @@ void* modThread(void*) {
             uintptr_t atk = 0;
             if (readMem(player + OFF_LO_ATTACK_DATA, atk) && atk) {
                 g_dbgAtk.store(atk);
-                float targetMod = cfgBool("MULTIDMG", true) ? (cfgFloat("DAMAGE_MULT", 10.0f) * 50.0f) : 0.0f;
+                float targetMod = cfgBool("ONE_HIT_KILL", false) ? 5000.0f
+                                : (cfgBool("MULTIDMG", true) ? (cfgFloat("DAMAGE_MULT", 10.0f) * 50.0f) : 0.0f);
                 float curMod = 0.0f;
                 if (readMem(atk + OFF_ATK_DMG_ADD_MOD, curMod) && fabsf(curMod - targetMod) > 0.5f) {
                     writeMem(atk + OFF_ATK_DMG_ADD_MOD, targetMod);
@@ -423,37 +483,63 @@ void* modThread(void*) {
             }
         }
 
-        // ESP
-        if (!cfgBool("ESP_OVERLAY", true) || !cam || !mc || !player) {
+        // ESP (try all candidate cameras: MainCameraController.OANLNHMCDDF, bc+0x48, bc+0x60, player+0x1F0)
+        if (!cfgBool("ESP_OVERLAY", true) || !mc || !player) {
             sendBridgeLine("ESP:[]");
             continue;
-        }
-        uintptr_t nativeCam = 0;
-        if (!readMem(cam + 0x10, nativeCam) || untagPtr(nativeCam) < 0x10000000ULL) {
-            sendBridgeLine("ESP:[]");
-            continue;
-        }
-        if (nativeCam != lastNativeCam) {
-            lastNativeCam = nativeCam;
-            vpOffset = 0;
         }
         float px = 0, py = 0, pz = 0;
         if (!readMonoBehaviourPos(player, px, py, pz)) {
             sendBridgeLine("ESP:[]");
             continue;
         }
-        if (vpOffset == 0) {
-            vpOffset = findViewProjOffset(nativeCam, px, py, pz);
-            if (vpOffset != 0) {
-                sendLog("[LibToolBridge] VP locked vp=0x%lx", static_cast<unsigned long>(vpOffset));
+
+        uintptr_t camCands[4] = {0, 0, 0, 0};
+        if (bc) {
+            uintptr_t mcc = 0;
+            if (readMem(bc + OFF_BC_MAIN_CAM_CTRL, mcc) && mcc) {
+                readMem(mcc + OFF_MCC_CAMERA, camCands[0]);
+            }
+            readMem(bc + OFF_BC_CAMERA, camCands[1]);
+            readMem(bc + OFF_BC_CAMERA_ALT, camCands[2]);
+        }
+        readMem(player + OFF_PO_CAMERA, camCands[3]);
+
+        uintptr_t activeNativeCam = 0;
+        if (lastNativeCam != 0 && vpOffset != 0) {
+            bool stillValid = false;
+            for (uintptr_t c : camCands) {
+                uintptr_t nc = 0;
+                if (c && readMem(c + 0x10, nc) && nc == lastNativeCam) {
+                    stillValid = true;
+                    break;
+                }
+            }
+            if (stillValid) activeNativeCam = lastNativeCam;
+            else { lastNativeCam = 0; vpOffset = 0; }
+        }
+        if (activeNativeCam == 0) {
+            for (uintptr_t c : camCands) {
+                if (!c) continue;
+                uintptr_t nc = 0;
+                if (!readMem(c + 0x10, nc) || untagPtr(nc) < 0x10000000ULL) continue;
+                uintptr_t off = findViewProjOffset(nc, px, py, pz);
+                if (off != 0) {
+                    lastNativeCam = nc;
+                    vpOffset = off;
+                    activeNativeCam = nc;
+                    sendLog("[LibToolBridge] VP locked cam=0x%lx vp=0x%lx",
+                            static_cast<unsigned long>(nc), static_cast<unsigned long>(vpOffset));
+                    break;
+                }
             }
         }
-        if (vpOffset == 0) {
+        if (activeNativeCam == 0 || vpOffset == 0) {
             sendBridgeLine("ESP:[]");
             continue;
         }
         Mat4 vp{};
-        if (!readMem(nativeCam + vpOffset, vp)) {
+        if (!readMem(activeNativeCam + vpOffset, vp)) {
             sendBridgeLine("ESP:[]");
             continue;
         }
