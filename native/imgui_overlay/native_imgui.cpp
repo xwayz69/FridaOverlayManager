@@ -302,23 +302,10 @@ void RenderUI() {
         ImGui::EndTabBar();
     }
 
-    // Footer buttons: Apply | Minimize | Stop
+    // Footer button: Stop (toggles apply immediately; click Maxim logo or X to minimize)
     ImGui::Separator();
-    float availW = ImGui::GetContentRegionAvail().x;
-    float btnW = (availW - 12.0f * g_Scale) / 3.0f;
-    if (ImGui::Button("Apply", ImVec2(btnW, 0))) {
-        std::lock_guard<std::mutex> lk(g_BridgeMutex);
-        pushEventLocked("APPLY");
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Minimize", ImVec2(btnW, 0))) {
-        g_MenuVisible = false;
-        std::lock_guard<std::mutex> lk(g_BridgeMutex);
-        pushEventLocked("MINIMIZE");
-    }
-    ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.12f, 0.12f, 1.0f));
-    if (ImGui::Button("Stop", ImVec2(btnW, 0))) {
+    if (ImGui::Button("Stop", ImVec2(-1.0f, 0))) {
         std::lock_guard<std::mutex> lk(g_BridgeMutex);
         pushEventLocked("STOP");
     }

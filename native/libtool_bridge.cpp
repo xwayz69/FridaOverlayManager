@@ -224,7 +224,7 @@ bool readMonoBehaviourPos(uintptr_t monoObj, float& outX, float& outY, float& ou
     uintptr_t nativeTrans = 0, hierarchy = 0;
     int32_t idx = -1;
     uintptr_t tArrOffUsed = 0x18, pArrOffUsed = 0x20;
-    for (uintptr_t goOff : {uintptr_t(0x30), uintptr_t(0x28), uintptr_t(0x38)}) {
+    for (uintptr_t goOff : {uintptr_t(0x28), uintptr_t(0x38), uintptr_t(0x30)}) {
         uintptr_t nativeGo = 0;
         if (!readMem(nativeMono + goOff, nativeGo) || untagPtr(nativeGo) < 0x10000000ULL || (untagPtr(nativeGo) & 7ULL) != 0) continue;
         for (uintptr_t caOff : {uintptr_t(0x30), uintptr_t(0x38), uintptr_t(0x28), uintptr_t(0x40), uintptr_t(0x48)}) {

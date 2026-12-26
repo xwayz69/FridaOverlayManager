@@ -266,14 +266,14 @@ bool readMonoBehaviourPos(uintptr_t monoObj, float& outX, float& outY, float& ou
     int32_t idx = -1;
     uintptr_t tArrOffUsed = 0x18, pArrOffUsed = 0x20;
     uintptr_t dbgGo = 0, dbgCa = 0, dbgCt = 0, dbgH0 = 0;
-    for (uintptr_t goOff : {uintptr_t(0x30), uintptr_t(0x28), uintptr_t(0x38)}) {
+    for (uintptr_t goOff : {uintptr_t(0x28), uintptr_t(0x38), uintptr_t(0x30)}) {
         uintptr_t nativeGo = 0;
         if (!readMem(nativeMono + goOff, nativeGo) || untagPtr(nativeGo) < 0x10000000ULL || (untagPtr(nativeGo) & 7ULL) != 0) continue;
-        if (!dbgGo) dbgGo = nativeGo;
+        dbgGo = nativeGo;
         for (uintptr_t caOff : {uintptr_t(0x30), uintptr_t(0x38), uintptr_t(0x28), uintptr_t(0x40), uintptr_t(0x48)}) {
             uintptr_t compArr = 0;
             if (!readMem(nativeGo + caOff, compArr) || untagPtr(compArr) < 0x10000000ULL || (untagPtr(compArr) & 7ULL) != 0) continue;
-            if (!dbgCa) dbgCa = compArr;
+            dbgCa = compArr;
             for (uintptr_t cpOff : {uintptr_t(0x08), uintptr_t(0x10), uintptr_t(0x00), uintptr_t(0x18)}) {
                 uintptr_t candTrans = 0;
                 if (!readMem(compArr + cpOff, candTrans) || untagPtr(candTrans) < 0x10000000ULL || (untagPtr(candTrans) & 7ULL) != 0) continue;

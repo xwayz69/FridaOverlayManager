@@ -136,14 +136,15 @@ public class OverlayService extends Service {
             espParams.type = t;
             try { wm.addView(espView, espParams); } catch (Exception ignored) {}
         }
-        if (menuParams != null && menuRoot != null) {
-            menuParams.type = t;
-            try { wm.addView(menuRoot, menuParams); } catch (Exception ignored) {}
-        }
         if (imguiParams != null && imguiView != null) {
             try { wm.removeView(imguiView); } catch (Exception ignored) {}
             imguiParams.type = t;
             try { wm.addView(imguiView, imguiParams); } catch (Exception ignored) {}
+        }
+        if (menuParams != null && menuRoot != null) {
+            try { wm.removeView(menuRoot); } catch (Exception ignored) {}
+            menuParams.type = t;
+            try { wm.addView(menuRoot, menuParams); } catch (Exception ignored) {}
         }
         appendLog("[Overlay] Upgraded to ACCESSIBILITY(2032)");
     }
@@ -627,6 +628,8 @@ public class OverlayService extends Service {
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT);
             wm.addView(imguiView, imguiParams);
+            // Keep floating Maxim logo on top of imguiView so tapping it minimizes/opens the menu
+            try { wm.removeView(menuRoot); wm.addView(menuRoot, menuParams); } catch (Exception ignored) {}
             startImGuiEventPoller();
         } catch (Throwable t) {
             imguiView = null;
