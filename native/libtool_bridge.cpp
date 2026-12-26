@@ -49,7 +49,6 @@ std::unordered_map<std::string, std::string> g_cfg = {
     {"CRIT_BOOST", "false"},
     {"UNLI_DURABLE", "false"},
     {"GOD_MODE", "false"},
-    {"UNLI_HUNGER_THIRST", "false"},
     {"FAST_LOOT", "false"},
     {"ONE_HIT_KILL", "false"},
     {"FAST_MOVE", "false"},
@@ -227,13 +226,13 @@ bool readMonoBehaviourPos(uintptr_t monoObj, float& outX, float& outY, float& ou
     uintptr_t tArrOffUsed = 0x18, pArrOffUsed = 0x20;
     for (uintptr_t goOff : {uintptr_t(0x30), uintptr_t(0x28), uintptr_t(0x38)}) {
         uintptr_t nativeGo = 0;
-        if (!readMem(nativeMono + goOff, nativeGo) || untagPtr(nativeGo) < 0x10000000ULL) continue;
-        for (uintptr_t caOff : {uintptr_t(0x30), uintptr_t(0x38), uintptr_t(0x28)}) {
+        if (!readMem(nativeMono + goOff, nativeGo) || untagPtr(nativeGo) < 0x10000000ULL || (untagPtr(nativeGo) & 7ULL) != 0) continue;
+        for (uintptr_t caOff : {uintptr_t(0x30), uintptr_t(0x38), uintptr_t(0x28), uintptr_t(0x40), uintptr_t(0x48)}) {
             uintptr_t compArr = 0;
-            if (!readMem(nativeGo + caOff, compArr) || untagPtr(compArr) < 0x10000000ULL) continue;
+            if (!readMem(nativeGo + caOff, compArr) || untagPtr(compArr) < 0x10000000ULL || (untagPtr(compArr) & 7ULL) != 0) continue;
             for (uintptr_t cpOff : {uintptr_t(0x08), uintptr_t(0x10), uintptr_t(0x00), uintptr_t(0x18)}) {
                 uintptr_t candTrans = 0;
-                if (!readMem(compArr + cpOff, candTrans) || untagPtr(candTrans) < 0x10000000ULL) continue;
+                if (!readMem(compArr + cpOff, candTrans) || untagPtr(candTrans) < 0x10000000ULL || (untagPtr(candTrans) & 7ULL) != 0) continue;
                 for (uintptr_t taOff = 0x20; taOff <= 0x90; taOff += 4) {
                     uintptr_t h = 0;
                     int32_t i = -1;
@@ -441,27 +440,6 @@ void* modThread(void*) {
             if (readMem(pcf + OFF_PCF_CUR_HP, curHp) && readMem(pcf + OFF_PCF_MAX_HP, maxHp) &&
                 maxHp > 0 && curHp < maxHp) {
                 writeMem(pcf + OFF_PCF_CUR_HP, maxHp);
-            }
-        }
-
-        // Unli Hunger & Thirst (ObscuredFloat on LPPKFANHGBI 0x68 & 0x70)
-        if (needs && cfgBool("UNLI_HUNGER_THIRST", false)) {
-            uintptr_t lpp = 0;
-            if (readMem(needs + OFF_NEEDS_LPP, lpp) && lpp) {
-                for (uintptr_t fOff : {uintptr_t(0x68), uintptr_t(0x70)}) {
-                    uintptr_t acf = 0;
-                    if (!readMem(lpp + fOff, acf) || !acf) continue;
-                    uint32_t key = 0;
-                    uint8_t active = 0;
-                    if (!readMem(acf + OFF_ACF_OBSCURED, key) || key == 0) continue;
-                    if (!readMem(acf + OFF_ACF_OBSCURED + 0x14, active) || active == 0) continue;
-                    float val = 100.0f;
-                    uint32_t bits = 0;
-                    memcpy(&bits, &val, 4);
-                    uint32_t hidden = bits ^ key;
-                    writeMem(acf + OFF_ACF_OBSCURED + 0x04, hidden);
-                    writeMem(acf + OFF_ACF_OBSCURED + 0x10, val);
-                }
             }
         }
 

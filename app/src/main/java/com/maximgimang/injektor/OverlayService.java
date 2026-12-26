@@ -271,13 +271,37 @@ public class OverlayService extends Service {
         LinearLayout wrapper = new LinearLayout(this);
         wrapper.setOrientation(LinearLayout.VERTICAL);
 
-        // Draggable Floating Pill ("MAXIM")
-        Button pillBtn = new Button(this);
-        pillBtn.setText("MAXIM");
-        pillBtn.setTextColor(Color.parseColor("#38BDF8"));
-        pillBtn.setTextSize(12);
-        pillBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        pillBtn.setBackground(roundedBg(0xE6111827, 0xFF38BDF8, 18));
+        // Draggable Floating Logo ("MaximGimang")
+        View pillBtn = null;
+        int pillSize = -2;
+        try {
+            int[] logoData = com.aide.imgui.ImGuiGLSurfaceView.nativeGetLogoArgb();
+            if (logoData != null && logoData.length > 2) {
+                int lw = logoData[0];
+                int lh = logoData[1];
+                android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
+                        logoData, 2, lw, lw, lh, android.graphics.Bitmap.Config.ARGB_8888);
+                android.widget.ImageView iv = new android.widget.ImageView(this);
+                iv.setImageBitmap(bmp);
+                iv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+                iv.setBackground(roundedBg(0xFF0D0D10, 0xFFFFD600, 24));
+                iv.setPadding(dp(3), dp(3), dp(3), dp(3));
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    iv.setClipToOutline(true);
+                }
+                pillBtn = iv;
+                pillSize = dp(48);
+            }
+        } catch (Throwable ignored) {}
+        if (pillBtn == null) {
+            Button tb = new Button(this);
+            tb.setText("MAXIM");
+            tb.setTextColor(Color.parseColor("#FFD600"));
+            tb.setTextSize(12);
+            tb.setTypeface(Typeface.DEFAULT_BOLD);
+            tb.setBackground(roundedBg(0xE60D0D10, 0xFFFFD600, 18));
+            pillBtn = tb;
+        }
         pillBtn.setPadding(dp(14), dp(6), dp(14), dp(6));
 
         // ImGui-Style Dark Panel
@@ -543,7 +567,7 @@ public class OverlayService extends Service {
         btnRow.addView(stopBtn, lp3);
         panel.addView(btnRow);
 
-        wrapper.addView(pillBtn, new LinearLayout.LayoutParams(-2, -2));
+        wrapper.addView(pillBtn, new LinearLayout.LayoutParams(pillSize, pillSize));
         wrapper.addView(panel, new LinearLayout.LayoutParams(dp(284), -2));
         root.addView(wrapper);
         menuRoot = root;
@@ -847,7 +871,6 @@ public class OverlayService extends Service {
                 jsConfigMap.put("CRIT_BOOST", "true");
                 jsConfigMap.put("UNLI_DURABLE", "true");
                 jsConfigMap.put("GOD_MODE", "false");
-                jsConfigMap.put("UNLI_HUNGER_THIRST", "false");
                 jsConfigMap.put("FAST_LOOT", "false");
                 jsConfigMap.put("FAST_MOVE", "false");
                 jsConfigMap.put("ONE_HIT_KILL", "false");

@@ -287,9 +287,9 @@ void RenderUI() {
                 ImGui::SameLine();
                 ImGui::Checkbox("Auto-scroll", &g_LogAutoScroll);
                 ImGui::Separator();
-                ImGui::BeginChild("##LogScroll", ImVec2(0, 0), true, ImGuiWindowFlags_HorizontalScrollbar);
+                ImGui::BeginChild("##LogScroll", ImVec2(0, 0), true, 0);
                 for (const auto& l : g_LogLines) {
-                    ImGui::TextUnformatted(l.c_str());
+                    ImGui::TextWrapped("%s", l.c_str());
                 }
                 if (g_LogAutoScroll && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) {
                     ImGui::SetScrollHereY(1.0f);
@@ -423,6 +423,25 @@ Java_com_aide_imgui_ImGuiGLSurfaceView_nativePollEvents(JNIEnv* env, jclass) {
         g_OutEvents.clear();
     }
     return env->NewStringUTF(joined.c_str());
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_aide_imgui_ImGuiGLSurfaceView_nativeGetLogoArgb(JNIEnv* env, jclass) {
+    const int count = kLogoWidth * kLogoHeight;
+    jintArray arr = env->NewIntArray(2 + count);
+    if (!arr) return nullptr;
+    std::vector<jint> buf(2 + count);
+    buf[0] = kLogoWidth;
+    buf[1] = kLogoHeight;
+    for (int i = 0; i < count; i++) {
+        uint8_t r = kLogoRgba[i * 4 + 0];
+        uint8_t g = kLogoRgba[i * 4 + 1];
+        uint8_t b = kLogoRgba[i * 4 + 2];
+        uint8_t a = kLogoRgba[i * 4 + 3];
+        buf[2 + i] = static_cast<jint>((a << 24) | (r << 16) | (g << 8) | b);
+    }
+    env->SetIntArrayRegion(arr, 0, 2 + count, buf.data());
+    return arr;
 }
 
 JNIEXPORT void JNICALL

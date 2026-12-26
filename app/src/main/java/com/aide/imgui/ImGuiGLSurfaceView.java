@@ -181,4 +181,6 @@ public class ImGuiGLSurfaceView extends GLSurfaceView {
     public static native void nativeAppendLog(String line);
 
     public static native String nativePollEvents();
+
+    public static native int[] nativeGetLogoArgb();
 }
