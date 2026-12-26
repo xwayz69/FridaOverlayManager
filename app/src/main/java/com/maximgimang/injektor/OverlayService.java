@@ -836,6 +836,8 @@ public class OverlayService extends Service {
                 jsConfigMap.put("NO_ATK_HUNGER", "true");
                 jsConfigMap.put("CRIT_BOOST", "true");
                 jsConfigMap.put("UNLI_DURABLE", "true");
+            } else if (scriptPath.toLowerCase().contains("libtool")) {
+                jsConfigMap.put("AUTO_DUMP", "false");
             } else {
                 jsConfigMap.put("ESP_OVERLAY", "true");
                 jsConfigMap.put("AIM_ASSIST", "true");
@@ -959,6 +961,38 @@ public class OverlayService extends Service {
                         jsMenuContainer.addView(sb, slp);
                     }
                 }
+                if (scriptPath.toLowerCase().contains("libtool")) {
+                    Button btnStatus = new Button(OverlayService.this);
+                    btnStatus.setText("Cek Status Bridge");
+                    btnStatus.setTextColor(Color.WHITE);
+                    btnStatus.setTextSize(11);
+                    btnStatus.setAllCaps(false);
+                    btnStatus.setBackground(roundedBg(0xFF1E293B, 0xFF334155, 6));
+                    btnStatus.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            sendCommandToJs("CMD:STATUS");
+                        }
+                    });
+                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, dp(34));
+                    blp.topMargin = dp(6);
+                    jsMenuContainer.addView(btnStatus, blp);
+
+                    Button btnDump = new Button(OverlayService.this);
+                    btnDump.setText("Dump IL2CPP (Safe)");
+                    btnDump.setTextColor(Color.WHITE);
+                    btnDump.setTextSize(11);
+                    btnDump.setAllCaps(false);
+                    btnDump.setBackground(roundedBg(0xFF0F766E, 0xFF14B8A6, 6));
+                    btnDump.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            appendLog("[LibToolBridge] Mengirim perintah DUMP_IL2CPP...");
+                            sendCommandToJs("CMD:DUMP_IL2CPP");
+                        }
+                    });
+                    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, dp(34));
+                    dlp.topMargin = dp(6);
+                    jsMenuContainer.addView(btnDump, dlp);
+                }
             }
         });
     }
@@ -1067,7 +1101,24 @@ public class OverlayService extends Service {
                     Thread.sleep(200);
 
                     String cmd;
-                    if (scriptPath.toLowerCase().contains("ffmax_ext") || scriptPath.toLowerCase().contains("oxide_ext") || scriptPath.toLowerCase().contains("guardians_ext") || scriptPath.toLowerCase().contains("crgame_ext") || scriptPath.toLowerCase().contains("aov_ext") || scriptPath.toLowerCase().contains("hok_ext") || scriptPath.toLowerCase().contains("survivalrpg_ext")) {
+                    if (scriptPath.toLowerCase().contains("libtool")) {
+                        if (scriptPath.startsWith("asset://")) {
+                            String assetName = scriptPath.substring(8);
+                            File outDl = new File("/storage/emulated/0/Download/libTool.so");
+                            try {
+                                extractAsset(assetName, outDl);
+                                appendLog("[LibToolBridge] Extracted ke: " + outDl.getAbsolutePath());
+                            } catch (Exception ex) {
+                                File fallback = new File(getFilesDir(), "libTool.so");
+                                extractAsset(assetName, fallback);
+                                appendLog("[LibToolBridge] Extracted ke: " + fallback.getAbsolutePath());
+                            }
+                        }
+                        appendLog("[LibToolBridge] Mode Jembatan aktif (no-inject).");
+                        appendLog("[LibToolBridge] Taruh libTool.so ke folder lib loader Multi Space, lalu buka game.");
+                        appendLog("[LibToolBridge] Menunggu koneksi di 127.0.0.1:" + BRIDGE_PORT + "...");
+                        return;
+                    } else if (scriptPath.toLowerCase().contains("ffmax_ext") || scriptPath.toLowerCase().contains("oxide_ext") || scriptPath.toLowerCase().contains("guardians_ext") || scriptPath.toLowerCase().contains("crgame_ext") || scriptPath.toLowerCase().contains("aov_ext") || scriptPath.toLowerCase().contains("hok_ext") || scriptPath.toLowerCase().contains("survivalrpg_ext")) {
                         String modSrc = scriptPath;
                         if (scriptPath.startsWith("asset://")) {
                             String assetName = scriptPath.substring(8);
