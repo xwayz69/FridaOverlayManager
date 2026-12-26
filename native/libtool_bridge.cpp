@@ -28,6 +28,10 @@ std::atomic<bool> g_autoDumped{false};
 std::atomic<bool> g_modStarted{false};
 
 int g_memFd = -1;
+int g_memErrno = 0;
+
+// Snapshot of Survival RPG pointers for CMD:STATUS
+std::atomic<uintptr_t> g_dbgBc{0}, g_dbgMc{0}, g_dbgNeeds{0}, g_dbgPlayer{0}, g_dbgWpn{0}, g_dbgAtk{0};
 
 std::mutex g_sockMutex;
 int g_sockFd = -1;
@@ -287,15 +291,24 @@ uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz) 
 void* modThread(void*) {
     uintptr_t lastPlayer = 0, lastWpn = 0, lastNativeCam = 0, vpOffset = 0;
     int32_t baseMinDmg = 0, baseMaxDmg = 0;
+    uint32_t ticks = 0;
 
     while (true) {
         usleep(40000); // 25 Hz
+        ticks++;
         uintptr_t il2cppBase = findSelfModuleBase("libil2cpp.so");
-        if (!il2cppBase || g_memFd < 0) continue;
+        if (!il2cppBase || g_memFd < 0) {
+            if (ticks % 75 == 1 && g_sockFd >= 0) {
+                sendLog("[SRPG] wait il2cpp=0x%lx memFd=%d err=%d",
+                        static_cast<unsigned long>(il2cppBase), g_memFd, g_memErrno);
+            }
+            continue;
+        }
 
         uintptr_t bc = readSingleton(il2cppBase, OFF_BATTLECTRL_SLOT);
         uintptr_t mc = readSingleton(il2cppBase, OFF_MONSTERSCTRL_SLOT);
         uintptr_t needs = readSingleton(il2cppBase, OFF_NEEDSCTRL_SLOT);
+        g_dbgBc.store(bc); g_dbgMc.store(mc); g_dbgNeeds.store(needs);
 
         uintptr_t player = 0, cam = 0, wpn = 0, pcf = 0;
         if (needs && readMem(needs + OFF_NEEDS_PCF, pcf) && pcf) {
@@ -319,14 +332,14 @@ void* modThread(void*) {
             if (!cam) readMem(player + OFF_PO_CAMERA, cam);
             readMem(player + OFF_PO_WEAPON_DATA, wpn);
         }
+        g_dbgPlayer.store(player); g_dbgWpn.store(wpn);
 
-        if (player != lastPlayer) {
+        if ((player != lastPlayer && g_sockFd >= 0) || (ticks % 100 == 1 && g_sockFd >= 0)) {
             lastPlayer = player;
-            if (player) {
-                sendLog("[LibToolBridge] SurvivalRPG p=0x%lx wpn=0x%lx mc=0x%lx cam=0x%lx",
-                        static_cast<unsigned long>(player), static_cast<unsigned long>(wpn),
-                        static_cast<unsigned long>(mc), static_cast<unsigned long>(cam));
-            }
+            sendLog("[SRPG] bc=0x%lx mc=0x%lx needs=0x%lx p=0x%lx wpn=0x%lx cam=0x%lx",
+                    static_cast<unsigned long>(bc), static_cast<unsigned long>(mc),
+                    static_cast<unsigned long>(needs), static_cast<unsigned long>(player),
+                    static_cast<unsigned long>(wpn), static_cast<unsigned long>(cam));
         }
 
         if (wpn && wpn != lastWpn) {
@@ -373,6 +386,7 @@ void* modThread(void*) {
         if (player) {
             uintptr_t atk = 0;
             if (readMem(player + OFF_LO_ATTACK_DATA, atk) && atk) {
+                g_dbgAtk.store(atk);
                 float targetMod = cfgBool("MULTIDMG", true) ? (cfgFloat("DAMAGE_MULT", 10.0f) * 50.0f) : 0.0f;
                 float curMod = 0.0f;
                 if (readMem(atk + OFF_ATK_DMG_ADD_MOD, curMod) && fabsf(curMod - targetMod) > 0.5f) {
@@ -611,9 +625,17 @@ void handleIncomingCommand(const std::string& cmd, const std::string& pkg, uintp
         }
     } else if (cmd == "CMD:STATUS") {
         bool apiOk = (il2cppBase != 0) && g_il2cpp.resolve();
-        sendLog("[LibToolBridge] pid=%d pkg=%s il2cpp=0x%lx api=%s",
+        sendLog("[LibToolBridge] pid=%d pkg=%s il2cpp=0x%lx api=%s memFd=%d(err=%d)",
                 static_cast<int>(getpid()), pkg.c_str(),
-                static_cast<unsigned long>(il2cppBase), apiOk ? "READY" : "STRIPPED");
+                static_cast<unsigned long>(il2cppBase), apiOk ? "READY" : "STRIPPED",
+                g_memFd, g_memErrno);
+        sendLog("[SRPG] bc=0x%lx mc=0x%lx needs=0x%lx p=0x%lx wpn=0x%lx atk=0x%lx",
+                static_cast<unsigned long>(g_dbgBc.load()),
+                static_cast<unsigned long>(g_dbgMc.load()),
+                static_cast<unsigned long>(g_dbgNeeds.load()),
+                static_cast<unsigned long>(g_dbgPlayer.load()),
+                static_cast<unsigned long>(g_dbgWpn.load()),
+                static_cast<unsigned long>(g_dbgAtk.load()));
     } else if (cmd == "CMD:DUMP_IL2CPP") {
         dumpIl2cppSafe(pkg, il2cppBase);
     }
@@ -651,7 +673,10 @@ void* bridgeThread(void*) {
     }
 
     g_memFd = open("/proc/self/mem", O_RDWR);
-    if (g_memFd < 0) g_memFd = open("/proc/self/mem", O_RDONLY);
+    if (g_memFd < 0) {
+        g_memErrno = errno;
+        g_memFd = open("/proc/self/mem", O_RDONLY);
+    }
 
     uintptr_t lastIl2cpp = 0;
     std::string rxBuf;
