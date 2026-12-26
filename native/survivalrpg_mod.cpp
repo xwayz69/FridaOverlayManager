@@ -224,23 +224,55 @@ struct TrsX {
     float sx, sy, sz, sw;
 };
 
-bool readMonoBehaviourPos(uintptr_t monoObj, float& outX, float& outY, float& outZ) {
+bool readMonoBehaviourPos(uintptr_t monoObj, float& outX, float& outY, float& outZ, char* dbg = nullptr, size_t dbgSz = 0) {
     if (!monoObj) return false;
-    uintptr_t nativeMono = 0, nativeGo = 0, compArr = 0, nativeTrans = 0;
-    if (!readMem(monoObj + 0x10, nativeMono) || untagPtr(nativeMono) < 0x10000000ULL) return false;
-    if (!readMem(nativeMono + 0x30, nativeGo) || untagPtr(nativeGo) < 0x10000000ULL) return false;
-    if (!readMem(nativeGo + 0x30, compArr) || untagPtr(compArr) < 0x10000000ULL) return false;
-    if (!readMem(compArr + 0x08, nativeTrans) || untagPtr(nativeTrans) < 0x10000000ULL) return false;
+    uintptr_t nativeMono = 0;
+    if (!readMem(monoObj + 0x10, nativeMono) || untagPtr(nativeMono) < 0x10000000ULL) {
+        if (dbg) snprintf(dbg, dbgSz, "m0=0x%lx", static_cast<unsigned long>(nativeMono));
+        return false;
+    }
 
-    uintptr_t hierarchy = 0;
+    uintptr_t nativeTrans = 0, hierarchy = 0;
     int32_t idx = -1;
-    // TransformAccess at nativeTrans + 0x38
-    if (!readMem(nativeTrans + 0x38, hierarchy) || untagPtr(hierarchy) < 0x10000000ULL) return false;
-    if (!readMem(nativeTrans + 0x40, idx) || idx < 0 || idx > 65536) return false;
+    // Probe common Unity 64-bit offsets: nativeMono->GameObject (0x30/0x28/0x38), GameObject->compArr (0x30/0x38), Transform->Access (0x38/0x40)
+    uintptr_t dbgGo = 0, dbgCa = 0;
+    for (uintptr_t goOff : {uintptr_t(0x30), uintptr_t(0x28), uintptr_t(0x38)}) {
+        uintptr_t nativeGo = 0;
+        if (!readMem(nativeMono + goOff, nativeGo) || untagPtr(nativeGo) < 0x10000000ULL) continue;
+        dbgGo = nativeGo;
+        for (uintptr_t caOff : {uintptr_t(0x30), uintptr_t(0x38), uintptr_t(0x28)}) {
+            uintptr_t compArr = 0, candTrans = 0;
+            if (!readMem(nativeGo + caOff, compArr) || untagPtr(compArr) < 0x10000000ULL) continue;
+            dbgCa = compArr;
+            if (!readMem(compArr + 0x08, candTrans) || untagPtr(candTrans) < 0x10000000ULL) continue;
+            for (uintptr_t taOff : {uintptr_t(0x38), uintptr_t(0x40), uintptr_t(0x30)}) {
+                uintptr_t h = 0;
+                int32_t i = -1;
+                if (readMem(candTrans + taOff, h) && untagPtr(h) >= 0x10000000ULL &&
+                    readMem(candTrans + taOff + 8, i) && i >= 0 && i < 65536) {
+                    uintptr_t tArr = 0, pArr = 0;
+                    if (readMem(h + 0x18, tArr) && untagPtr(tArr) >= 0x10000000ULL &&
+                        readMem(h + 0x20, pArr) && untagPtr(pArr) >= 0x10000000ULL) {
+                        nativeTrans = candTrans;
+                        hierarchy = h;
+                        idx = i;
+                        break;
+                    }
+                }
+            }
+            if (nativeTrans) break;
+        }
+        if (nativeTrans) break;
+    }
+
+    if (!nativeTrans) {
+        if (dbg) snprintf(dbg, dbgSz, "m0=0x%lx go=0x%lx ca=0x%lx",
+                          static_cast<unsigned long>(nativeMono), static_cast<unsigned long>(dbgGo), static_cast<unsigned long>(dbgCa));
+        return false;
+    }
 
     uintptr_t trsArr = 0, parentArr = 0;
-    if (!readMem(hierarchy + 0x18, trsArr) || untagPtr(trsArr) < 0x10000000ULL) return false;
-    if (!readMem(hierarchy + 0x20, parentArr) || untagPtr(parentArr) < 0x10000000ULL) return false;
+    if (!readMem(hierarchy + 0x18, trsArr) || !readMem(hierarchy + 0x20, parentArr)) return false;
 
     TrsX trs{};
     if (!readMem(trsArr + static_cast<uintptr_t>(idx) * sizeof(TrsX), trs)) return false;
@@ -252,7 +284,6 @@ bool readMonoBehaviourPos(uintptr_t monoObj, float& outX, float& outY, float& ou
         TrsX p{};
         if (!readMem(trsArr + static_cast<uintptr_t>(parent) * sizeof(TrsX), p)) break;
         float sx = x * p.sx, sy = y * p.sy, sz = z * p.sz;
-        // Rotate (sx, sy, sz) by quaternion (p.qx, p.qy, p.qz, p.qw)
         float tx = 2.0f * (p.qy * sz - p.qz * sy);
         float ty = 2.0f * (p.qz * sx - p.qx * sz);
         float tz = 2.0f * (p.qx * sy - p.qy * sx);
@@ -391,11 +422,12 @@ int main(int argc, char** argv) {
         if (bc != lastBc || mc != lastMc || needs != lastNeeds || player != lastPlayer || (!player && ticks % 150 == 1)) {
             lastBc = bc; lastMc = mc; lastNeeds = needs; lastPlayer = player;
             float dPx = 0, dPy = 0, dPz = 0;
-            bool hasPos = player && readMonoBehaviourPos(player, dPx, dPy, dPz);
-            char b[200];
+            char pDbg[80] = {};
+            bool hasPos = player && readMonoBehaviourPos(player, dPx, dPy, dPz, pDbg, sizeof(pDbg));
+            char b[240];
             snprintf(b, sizeof(b),
-                "LOG:[ExtReader] p=0x%lx pos=%d(%.1f,%.1f,%.1f) mc=%d cam=0x%lx vp=0x%lx",
-                static_cast<unsigned long>(player), hasPos ? 1 : 0, dPx, dPy, dPz,
+                "LOG:[ExtReader] p=0x%lx pos=%d(%.1f,%.1f,%.1f %s) mc=%d cam=0x%lx vp=0x%lx",
+                static_cast<unsigned long>(player), hasPos ? 1 : 0, dPx, dPy, dPz, pDbg,
                 mcCntDbg, static_cast<unsigned long>(cam), static_cast<unsigned long>(vpOffset));
             sendBridgeLine(b);
         }
