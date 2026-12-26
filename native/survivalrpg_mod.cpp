@@ -381,7 +381,7 @@ bool projectWorld(const Mat4& vp, float x, float y, float z, float& outNx, float
 }
 
 uintptr_t findViewProjOffset(uintptr_t nativeCam, float hx, float hy, float hz) {
-    if (!nativeCam || (fabsf(hx) < 0.01f && fabsf(hz) < 0.01f)) return 0;
+    if (!nativeCam) return 0;
     for (uintptr_t off = 0x40; off <= 0x700; off += 4) {
         Mat4 mat{};
         if (!readMem(nativeCam + off, mat)) continue;
