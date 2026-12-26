@@ -24,8 +24,8 @@
 #include "imgui_impl_opengl3.h"
 
 #include "Includes/InputBridge.h"
-#include "Includes/Logger.h"
 #include "Includes/LogoData.h"
+#define LOGE(...) ((void)__android_log_print(ANDROID_LOG_ERROR, "MaximImGui", __VA_ARGS__))
 
 namespace {
 
