@@ -65,6 +65,8 @@ public class OverlayService extends Service {
     private volatile boolean hasEspEntities = false;
     private View menuRoot;
     private WindowManager.LayoutParams menuParams;
+    private com.aide.imgui.ImGuiGLSurfaceView imguiView;
+    private WindowManager.LayoutParams imguiParams;
     private LinearLayout jsMenuContainer;
     private LinearLayout lootListContainer;
     private TextView lootCountTv;
@@ -137,6 +139,11 @@ public class OverlayService extends Service {
         if (menuParams != null && menuRoot != null) {
             menuParams.type = t;
             try { wm.addView(menuRoot, menuParams); } catch (Exception ignored) {}
+        }
+        if (imguiParams != null && imguiView != null) {
+            try { wm.removeView(imguiView); } catch (Exception ignored) {}
+            imguiParams.type = t;
+            try { wm.addView(imguiView, imguiParams); } catch (Exception ignored) {}
         }
         appendLog("[Overlay] Upgraded to ACCESSIBILITY(2032)");
     }
@@ -568,7 +575,14 @@ public class OverlayService extends Service {
                         return true;
                     case MotionEvent.ACTION_UP:
                         if (!moved) {
-                            panel.setVisibility(panel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                            if (imguiView != null) {
+                                boolean show = imguiView.getVisibility() != View.VISIBLE;
+                                com.aide.imgui.ImGuiGLSurfaceView.nativeSetMenuVisible(show);
+                                imguiView.setVisibility(show ? View.VISIBLE : View.GONE);
+                                if (show) imguiView.onResume();
+                            } else {
+                                panel.setVisibility(panel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                            }
                         }
                         return true;
                 }
@@ -577,6 +591,71 @@ public class OverlayService extends Service {
         });
 
         wm.addView(menuRoot, menuParams);
+
+        try {
+            imguiView = new com.aide.imgui.ImGuiGLSurfaceView(this, true);
+            imguiView.setVisibility(View.GONE);
+            imguiParams = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    winType,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT);
+            wm.addView(imguiView, imguiParams);
+            startImGuiEventPoller();
+        } catch (Throwable t) {
+            imguiView = null;
+            appendLog("[WARN] ImGui fallback ke menu standar: " + t.getMessage());
+        }
+    }
+
+    private void startImGuiEventPoller() {
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!running) return;
+                try {
+                    String evs = com.aide.imgui.ImGuiGLSurfaceView.nativePollEvents();
+                    if (evs != null && !evs.isEmpty()) {
+                        for (String ev : evs.split("\n")) {
+                            if (ev.equals("MINIMIZE")) {
+                                if (imguiView != null) imguiView.setVisibility(View.GONE);
+                            } else if (ev.equals("STOP")) {
+                                stopFridaProcessAsync();
+                                stopSelf();
+                            } else if (ev.equals("APPLY")) {
+                                StringBuilder batch = new StringBuilder("CMD:BATCH:");
+                                boolean first = true;
+                                for (Map.Entry<String, String> e : jsConfigMap.entrySet()) {
+                                    if (!first) batch.append(";");
+                                    batch.append(e.getKey()).append("=").append(e.getValue());
+                                    first = false;
+                                }
+                                sendCommandToJs(batch.toString());
+                            } else if (ev.startsWith("ESP_SNAPLINES=")) {
+                                if (espView != null) espView.setSnaplinesEnabled("true".equals(ev.substring(14)));
+                            } else if (ev.startsWith("ESP_SKELETON=")) {
+                                if (espView != null) espView.setSkeletonEnabled("true".equals(ev.substring(13)));
+                            } else if (ev.startsWith("SET:")) {
+                                String rest = ev.substring(4);
+                                int eq = rest.indexOf('=');
+                                if (eq > 0) {
+                                    String k = rest.substring(0, eq);
+                                    String v = rest.substring(eq + 1);
+                                    jsConfigMap.put(k, v);
+                                    if (k.equals("ESP_OVERLAY") && espView != null) {
+                                        espView.setEspEnabled("true".equals(v));
+                                    }
+                                    sendCommandToJs("CMD:SET:" + k + "=" + v);
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                mainHandler.postDelayed(this, 100);
+            }
+        }, 100);
     }
 
     private String readFileText(String path) {
@@ -884,6 +963,13 @@ public class OverlayService extends Service {
                     jsMenuContainer.addView(resetGuestBtn, rgLp);
                 }
 
+                try {
+                    com.aide.imgui.ImGuiGLSurfaceView.nativeClearConfig();
+                    for (Map.Entry<String, String> e : jsConfigMap.entrySet()) {
+                        com.aide.imgui.ImGuiGLSurfaceView.nativePutConfig(e.getKey(), e.getValue());
+                    }
+                } catch (Throwable ignored) {}
+
                 for (final Map.Entry<String, String> entry : jsConfigMap.entrySet()) {
                     final String key = entry.getKey();
                     final String val = entry.getValue();
@@ -1036,6 +1122,9 @@ public class OverlayService extends Service {
                     logBuffer.delete(0, 2000);
                 }
                 logBuffer.append(line).append("\n");
+                try {
+                    com.aide.imgui.ImGuiGLSurfaceView.nativeAppendLog(line);
+                } catch (Throwable ignored) {}
                 if (logView != null) {
                     logView.setText(logBuffer.toString());
                     logScroll.post(new Runnable() {
@@ -1500,6 +1589,12 @@ public class OverlayService extends Service {
         try { if (bridgeServer != null) bridgeServer.close(); } catch (Exception ignored) {}
         try { if (espView != null) wm.removeView(espView); } catch (Exception ignored) {}
         try { if (menuRoot != null) wm.removeView(menuRoot); } catch (Exception ignored) {}
+        try {
+            if (imguiView != null) {
+                imguiView.shutdown();
+                wm.removeView(imguiView);
+            }
+        } catch (Exception ignored) {}
         super.onDestroy();
     }
 }

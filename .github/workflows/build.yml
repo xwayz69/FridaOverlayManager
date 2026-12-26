@@ -97,6 +97,24 @@ jobs:
             -o app/src/main/assets/libTool.so
           ls -lh app/src/main/assets/libTool.so
 
+      - name: Build libnative_imgui.so (ImGui Menu)
+        run: |
+          NDK_BIN="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          "$NDK_BIN/aarch64-linux-android26-clang++" -shared -fPIC -O2 -std=c++17 -static-libstdc++ \
+            -ffunction-sections -fdata-sections -w \
+            -Inative/imgui_overlay -Inative/imgui_overlay/imgui -Inative/imgui_overlay/Includes \
+            -Wl,--gc-sections,--strip-all \
+            native/imgui_overlay/native_imgui.cpp \
+            native/imgui_overlay/imgui/imgui.cpp \
+            native/imgui_overlay/imgui/imgui_draw.cpp \
+            native/imgui_overlay/imgui/imgui_tables.cpp \
+            native/imgui_overlay/imgui/imgui_widgets.cpp \
+            native/imgui_overlay/imgui/imgui_impl_opengl3.cpp \
+            -lGLESv3 -lEGL -landroid -llog \
+            -o app/src/main/jniLibs/arm64-v8a/libnative_imgui.so
+          ls -lh app/src/main/jniLibs/arm64-v8a/libnative_imgui.so
+
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
 
