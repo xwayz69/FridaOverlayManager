@@ -190,7 +190,7 @@ public class OverlayService extends Service {
         Notification.Builder nb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
-        nb.setContentTitle("MaximGimang Injektor (Root)")
+        nb.setContentTitle("MaximGimang Injektor")
           .setContentText("Bridge port 127.0.0.1:" + BRIDGE_PORT)
           .setSmallIcon(android.R.drawable.ic_menu_manage);
         startForeground(101, nb.build());
@@ -281,7 +281,7 @@ public class OverlayService extends Service {
         panel.setVisibility(View.GONE);
 
         TextView title = new TextView(this);
-        title.setText("MaximGimang Injektor (Root)");
+        title.setText("MaximGimang Injektor");
         title.setTextColor(Color.parseColor("#38BDF8"));
         title.setTextSize(14);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -504,7 +504,7 @@ public class OverlayService extends Service {
         btnRow.setPadding(0, dp(8), 0, 0);
 
         Button reinjectBtn = new Button(this);
-        reinjectBtn.setText("Apply & Inject");
+        reinjectBtn.setText("Apply");
         reinjectBtn.setTextColor(Color.WHITE);
         reinjectBtn.setTextSize(11);
         reinjectBtn.setBackground(roundedBg(0xFF0284C7, 0, 6));
@@ -529,34 +529,10 @@ public class OverlayService extends Service {
             }
         });
 
-        Button testEspBtn = new Button(this);
-        testEspBtn.setText("Test ESP");
-        testEspBtn.setTextColor(Color.WHITE);
-        testEspBtn.setTextSize(11);
-        testEspBtn.setBackground(roundedBg(0xFF7C3AED, 0, 6));
-        testEspBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (espView != null) {
-                    updateEspWindowBounds(true);
-                    android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-                    int w = (espView.getWidth() > 0) ? espView.getWidth() : dm.widthPixels;
-                    int h = (espView.getHeight() > dp(60)) ? espView.getHeight() : dm.heightPixels;
-                    List<EspCanvasView.EspEntity> demo = new ArrayList<>();
-                    demo.add(new EspCanvasView.EspEntity(w * 0.5f, h * 0.45f, 110f, 170f, "TEST TARGET", Color.RED));
-                    espView.setHudText("ESP Bridge OK | " + w + "x" + h);
-                    espView.setEntities(demo);
-                }
-            }
-        });
-
         LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, dp(36), 1f);
-        lp1.rightMargin = dp(4);
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, dp(36), 0.9f);
-        lp2.rightMargin = dp(4);
+        lp1.rightMargin = dp(6);
         LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(0, dp(36), 1f);
         btnRow.addView(reinjectBtn, lp1);
-        btnRow.addView(testEspBtn, lp2);
         btnRow.addView(stopBtn, lp3);
         panel.addView(btnRow);
 

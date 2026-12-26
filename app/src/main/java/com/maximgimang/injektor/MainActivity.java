@@ -99,11 +99,66 @@ public class MainActivity extends Activity {
         root.setPadding(dp(16), dp(18), dp(16), dp(14));
 
         TextView header = new TextView(this);
-        header.setText("MaximGimang Injektor (Root)");
+        header.setText("MaximGimang Injektor");
         header.setTextColor(Color.parseColor("#38BDF8"));
         header.setTextSize(20);
         header.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(header);
+
+        // Mode Switcher: ROOT MODE vs NON-ROOT (Multi Space)
+        final LinearLayout rootModeContainer = new LinearLayout(this);
+        rootModeContainer.setOrientation(LinearLayout.VERTICAL);
+
+        final LinearLayout nonRootModeContainer = new LinearLayout(this);
+        nonRootModeContainer.setOrientation(LinearLayout.VERTICAL);
+        nonRootModeContainer.setVisibility(View.GONE);
+
+        LinearLayout appModeRow = new LinearLayout(this);
+        appModeRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams amrlp = new LinearLayout.LayoutParams(-1, -2);
+        amrlp.topMargin = dp(8);
+        amrlp.bottomMargin = dp(8);
+
+        final Button tabRootBtn = new Button(this);
+        tabRootBtn.setText("ROOT MODE");
+        tabRootBtn.setTextColor(Color.WHITE);
+        tabRootBtn.setTextSize(12);
+        tabRootBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        tabRootBtn.setBackground(bg(0xFF0284C7, 0xFF38BDF8, 8));
+
+        final Button tabNonRootBtn = new Button(this);
+        tabNonRootBtn.setText("NON-ROOT (Multi Space)");
+        tabNonRootBtn.setTextColor(Color.parseColor("#CBD5E1"));
+        tabNonRootBtn.setTextSize(12);
+        tabNonRootBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        tabNonRootBtn.setBackground(bg(0xFF1E293B, 0xFF334155, 8));
+
+        tabRootBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                rootModeContainer.setVisibility(View.VISIBLE);
+                nonRootModeContainer.setVisibility(View.GONE);
+                tabRootBtn.setBackground(bg(0xFF0284C7, 0xFF38BDF8, 8));
+                tabRootBtn.setTextColor(Color.WHITE);
+                tabNonRootBtn.setBackground(bg(0xFF1E293B, 0xFF334155, 8));
+                tabNonRootBtn.setTextColor(Color.parseColor("#CBD5E1"));
+            }
+        });
+        tabNonRootBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                rootModeContainer.setVisibility(View.GONE);
+                nonRootModeContainer.setVisibility(View.VISIBLE);
+                tabNonRootBtn.setBackground(bg(0xFF0F766E, 0xFF14B8A6, 8));
+                tabNonRootBtn.setTextColor(Color.WHITE);
+                tabRootBtn.setBackground(bg(0xFF1E293B, 0xFF334155, 8));
+                tabRootBtn.setTextColor(Color.parseColor("#CBD5E1"));
+            }
+        });
+
+        LinearLayout.LayoutParams tlp1 = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        tlp1.rightMargin = dp(6);
+        appModeRow.addView(tabRootBtn, tlp1);
+        appModeRow.addView(tabNonRootBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        root.addView(appModeRow, amrlp);
 
         // Root Status Banner
         LinearLayout rootRow = new LinearLayout(this);
@@ -112,7 +167,7 @@ public class MainActivity extends Activity {
         rootRow.setBackground(bg(0xFF1E293B, 0xFF334155, 8));
         rootRow.setPadding(dp(10), dp(8), dp(10), dp(8));
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-        rlp.topMargin = dp(8);
+        rlp.topMargin = dp(4);
         rlp.bottomMargin = dp(8);
 
         rootStatusText = new TextView(this);
@@ -135,7 +190,7 @@ public class MainActivity extends Activity {
 
         rootRow.addView(rootStatusText, new LinearLayout.LayoutParams(0, -2, 1f));
         rootRow.addView(checkRootBtn, new LinearLayout.LayoutParams(-2, dp(34)));
-        root.addView(rootRow, rlp);
+        rootModeContainer.addView(rootRow, rlp);
 
         // Permission row
         LinearLayout permRow = new LinearLayout(this);
@@ -218,7 +273,7 @@ public class MainActivity extends Activity {
         silp.rightMargin = dp(8);
         searchRow.addView(searchInput, silp);
         searchRow.addView(searchIconBtn, new LinearLayout.LayoutParams(dp(48), dp(44)));
-        root.addView(searchRow, slp);
+        rootModeContainer.addView(searchRow, slp);
 
         // Mode Toggle + Refresh
         LinearLayout modeRow = new LinearLayout(this);
@@ -256,7 +311,7 @@ public class MainActivity extends Activity {
         ml1.rightMargin = dp(8);
         modeRow.addView(modeBtn, ml1);
         modeRow.addView(refreshBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
-        root.addView(modeRow);
+        rootModeContainer.addView(modeRow);
 
         // Process ListView with high-contrast custom rows
         procListView = new ListView(this);
@@ -276,21 +331,21 @@ public class MainActivity extends Activity {
             }
         };
         procListView.setAdapter(procAdapter);
-        root.addView(procListView, new LinearLayout.LayoutParams(-1, 0, 1f));
+        rootModeContainer.addView(procListView, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         selectedText = new TextView(this);
         selectedText.setText("Target: (tap salah satu proses di list)");
         selectedText.setTextColor(Color.parseColor("#FBBF24"));
         selectedText.setTextSize(13);
         selectedText.setPadding(0, dp(8), 0, dp(6));
-        root.addView(selectedText);
+        rootModeContainer.addView(selectedText);
 
         // Script Spinner
         TextView jsLabel = new TextView(this);
         jsLabel.setText("Pilih Modul Native (.so) / Script (.js):");
         jsLabel.setTextColor(Color.parseColor("#CBD5E1"));
         jsLabel.setTextSize(12);
-        root.addView(jsLabel);
+        rootModeContainer.addView(jsLabel);
 
         LinearLayout jsRow = new LinearLayout(this);
         jsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -320,7 +375,7 @@ public class MainActivity extends Activity {
         splp.rightMargin = dp(8);
         jsRow.addView(scriptSpinner, splp);
         jsRow.addView(browseBtn, new LinearLayout.LayoutParams(dp(84), dp(44)));
-        root.addView(jsRow, jrlp);
+        rootModeContainer.addView(jsRow, jrlp);
 
         // Inject & Stop Buttons
         LinearLayout actionRow = new LinearLayout(this);
@@ -355,23 +410,68 @@ public class MainActivity extends Activity {
         al1.rightMargin = dp(8);
         actionRow.addView(injectBtn, al1);
         actionRow.addView(stopBtn, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        root.addView(actionRow);
+        rootModeContainer.addView(actionRow);
 
-        Button resetGuestBtn = new Button(this);
-        resetGuestBtn.setText("RESET AKUN GUEST FF / FF MAX");
-        resetGuestBtn.setTextColor(Color.WHITE);
-        resetGuestBtn.setTextSize(12);
-        resetGuestBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        resetGuestBtn.setBackground(bg(0xFFD97706, 0, 8));
-        resetGuestBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                resetGuestFreeFire();
+        root.addView(rootModeContainer, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        // Non-Root Mode UI (Multi Space Bridge)
+        TextView nrCard = new TextView(this);
+        nrCard.setText("Mode Non-Root (Multi Space Bridge)\n\n"
+                + "1. Klik 'Export libTool.so' (simpan ke Download/libTool.so)\n"
+                + "2. Pasang libTool.so ke folder lib/arm64-v8a/ APK Loader Multi Space\n"
+                + "3. Klik 'Mulai Overlay (Non-Root)' lalu buka game di dalam Multi Space\n\n"
+                + "Catatan: Jika libTool.so sudah terpasang di Loader, langsung klik 'Mulai Overlay'.");
+        nrCard.setTextColor(Color.parseColor("#E2E8F0"));
+        nrCard.setTextSize(13);
+        nrCard.setBackground(bg(0xFF1E293B, 0xFF334155, 8));
+        nrCard.setPadding(dp(14), dp(14), dp(14), dp(14));
+        LinearLayout.LayoutParams nclp = new LinearLayout.LayoutParams(-1, -2);
+        nclp.topMargin = dp(10);
+        nclp.bottomMargin = dp(12);
+        nonRootModeContainer.addView(nrCard, nclp);
+
+        Button exportLibBtn = new Button(this);
+        exportLibBtn.setText("EXPORT libTool.so KE DOWNLOAD");
+        exportLibBtn.setTextColor(Color.WHITE);
+        exportLibBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        exportLibBtn.setBackground(bg(0xFF0284C7, 0, 8));
+        exportLibBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                exportLibToolToDownload();
             }
         });
-        LinearLayout.LayoutParams rglp = new LinearLayout.LayoutParams(-1, dp(42));
-        rglp.topMargin = dp(8);
-        root.addView(resetGuestBtn, rglp);
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, dp(48));
+        elp.bottomMargin = dp(10);
+        nonRootModeContainer.addView(exportLibBtn, elp);
+
+        Button startNrBtn = new Button(this);
+        startNrBtn.setText("MULAI OVERLAY (NON-ROOT BRIDGE)");
+        startNrBtn.setTextColor(Color.WHITE);
+        startNrBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        startNrBtn.setBackground(bg(0xFF16A34A, 0, 8));
+        startNrBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                startNonRootBridgeOverlay();
+            }
+        });
+        LinearLayout.LayoutParams snlp = new LinearLayout.LayoutParams(-1, dp(50));
+        snlp.bottomMargin = dp(10);
+        nonRootModeContainer.addView(startNrBtn, snlp);
+
+        Button stopNrBtn = new Button(this);
+        stopNrBtn.setText("STOP OVERLAY");
+        stopNrBtn.setTextColor(Color.WHITE);
+        stopNrBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        stopNrBtn.setBackground(bg(0xFFDC2626, 0, 8));
+        stopNrBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                stopService(new Intent(MainActivity.this, OverlayService.class));
+                Toast.makeText(MainActivity.this, "Overlay dihentikan", Toast.LENGTH_SHORT).show();
+            }
+        });
+        nonRootModeContainer.addView(stopNrBtn, new LinearLayout.LayoutParams(-1, dp(46)));
+
+        root.addView(nonRootModeContainer, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         setContentView(root);
 
@@ -663,6 +763,42 @@ public class MainActivity extends Activity {
                 }
             }
         }
+    }
+
+    private void exportLibToolToDownload() {
+        try {
+            File outFile = new File("/storage/emulated/0/Download/libTool.so");
+            InputStream is = getAssets().open("libTool.so");
+            FileOutputStream fos = new FileOutputStream(outFile);
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                fos.write(buf, 0, n);
+            }
+            fos.close();
+            is.close();
+            Toast.makeText(this, "Exported: " + outFile.getAbsolutePath(), Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Gagal export (cek Izin Storage): " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void startNonRootBridgeOverlay() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            requestOverlayPerm();
+            Toast.makeText(this, "Aktifkan izin Display over other apps dulu", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Intent i = new Intent(this, OverlayService.class);
+        i.putExtra(OverlayService.EXTRA_PKG, "com.multi.space.bridge");
+        i.putExtra(OverlayService.EXTRA_PID, 0);
+        i.putExtra(OverlayService.EXTRA_SCRIPT, "asset://libTool.so");
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(i);
+        } else {
+            startService(i);
+        }
+        Toast.makeText(this, "Non-Root Bridge aktif! Buka game di Multi Space.", Toast.LENGTH_SHORT).show();
     }
 
     private void startInjectOverlay() {
