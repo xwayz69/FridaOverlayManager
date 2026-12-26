@@ -26,6 +26,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -105,13 +106,17 @@ public class MainActivity extends Activity {
         header.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(header);
 
-        // Mode Switcher: ROOT MODE vs NON-ROOT (Multi Space)
-        final LinearLayout rootModeContainer = new LinearLayout(this);
-        rootModeContainer.setOrientation(LinearLayout.VERTICAL);
+        // Mode Switcher: KATALOG | NON-ROOT | + ADD MANUAL
+        final LinearLayout catalogContainer = new LinearLayout(this);
+        catalogContainer.setOrientation(LinearLayout.VERTICAL);
 
         final LinearLayout nonRootModeContainer = new LinearLayout(this);
         nonRootModeContainer.setOrientation(LinearLayout.VERTICAL);
         nonRootModeContainer.setVisibility(View.GONE);
+
+        final LinearLayout rootModeContainer = new LinearLayout(this);
+        rootModeContainer.setOrientation(LinearLayout.VERTICAL);
+        rootModeContainer.setVisibility(View.GONE);
 
         LinearLayout appModeRow = new LinearLayout(this);
         appModeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -119,46 +124,127 @@ public class MainActivity extends Activity {
         amrlp.topMargin = dp(8);
         amrlp.bottomMargin = dp(8);
 
-        final Button tabRootBtn = new Button(this);
-        tabRootBtn.setText("ROOT MODE");
-        tabRootBtn.setTextColor(Color.WHITE);
-        tabRootBtn.setTextSize(12);
-        tabRootBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        tabRootBtn.setBackground(bg(0xFF0284C7, 0xFF38BDF8, 8));
+        final Button tabCatalogBtn = new Button(this);
+        tabCatalogBtn.setText("KATALOG");
+        tabCatalogBtn.setTextColor(Color.WHITE);
+        tabCatalogBtn.setTextSize(11);
+        tabCatalogBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        tabCatalogBtn.setBackground(bg(0xFF0284C7, 0xFF38BDF8, 8));
 
         final Button tabNonRootBtn = new Button(this);
-        tabNonRootBtn.setText("NON-ROOT (Multi Space)");
+        tabNonRootBtn.setText("NON-ROOT");
         tabNonRootBtn.setTextColor(Color.parseColor("#CBD5E1"));
-        tabNonRootBtn.setTextSize(12);
+        tabNonRootBtn.setTextSize(11);
         tabNonRootBtn.setTypeface(Typeface.DEFAULT_BOLD);
         tabNonRootBtn.setBackground(bg(0xFF1E293B, 0xFF334155, 8));
 
-        tabRootBtn.setOnClickListener(new View.OnClickListener() {
+        final Button tabManualBtn = new Button(this);
+        tabManualBtn.setText("+ ADD MANUAL");
+        tabManualBtn.setTextColor(Color.parseColor("#CBD5E1"));
+        tabManualBtn.setTextSize(11);
+        tabManualBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        tabManualBtn.setBackground(bg(0xFF1E293B, 0xFF334155, 8));
+
+        tabCatalogBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                rootModeContainer.setVisibility(View.VISIBLE);
+                catalogContainer.setVisibility(View.VISIBLE);
                 nonRootModeContainer.setVisibility(View.GONE);
-                tabRootBtn.setBackground(bg(0xFF0284C7, 0xFF38BDF8, 8));
-                tabRootBtn.setTextColor(Color.WHITE);
+                rootModeContainer.setVisibility(View.GONE);
+                tabCatalogBtn.setBackground(bg(0xFF0284C7, 0xFF38BDF8, 8));
+                tabCatalogBtn.setTextColor(Color.WHITE);
                 tabNonRootBtn.setBackground(bg(0xFF1E293B, 0xFF334155, 8));
                 tabNonRootBtn.setTextColor(Color.parseColor("#CBD5E1"));
+                tabManualBtn.setBackground(bg(0xFF1E293B, 0xFF334155, 8));
+                tabManualBtn.setTextColor(Color.parseColor("#CBD5E1"));
             }
         });
         tabNonRootBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                rootModeContainer.setVisibility(View.GONE);
+                catalogContainer.setVisibility(View.GONE);
                 nonRootModeContainer.setVisibility(View.VISIBLE);
+                rootModeContainer.setVisibility(View.GONE);
                 tabNonRootBtn.setBackground(bg(0xFF0F766E, 0xFF14B8A6, 8));
                 tabNonRootBtn.setTextColor(Color.WHITE);
-                tabRootBtn.setBackground(bg(0xFF1E293B, 0xFF334155, 8));
-                tabRootBtn.setTextColor(Color.parseColor("#CBD5E1"));
+                tabCatalogBtn.setBackground(bg(0xFF1E293B, 0xFF334155, 8));
+                tabCatalogBtn.setTextColor(Color.parseColor("#CBD5E1"));
+                tabManualBtn.setBackground(bg(0xFF1E293B, 0xFF334155, 8));
+                tabManualBtn.setTextColor(Color.parseColor("#CBD5E1"));
+            }
+        });
+        tabManualBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                catalogContainer.setVisibility(View.GONE);
+                nonRootModeContainer.setVisibility(View.GONE);
+                rootModeContainer.setVisibility(View.VISIBLE);
+                tabManualBtn.setBackground(bg(0xFF7C3AED, 0xFFA78BFA, 8));
+                tabManualBtn.setTextColor(Color.WHITE);
+                tabCatalogBtn.setBackground(bg(0xFF1E293B, 0xFF334155, 8));
+                tabCatalogBtn.setTextColor(Color.parseColor("#CBD5E1"));
+                tabNonRootBtn.setBackground(bg(0xFF1E293B, 0xFF334155, 8));
+                tabNonRootBtn.setTextColor(Color.parseColor("#CBD5E1"));
             }
         });
 
-        LinearLayout.LayoutParams tlp1 = new LinearLayout.LayoutParams(0, dp(40), 1f);
-        tlp1.rightMargin = dp(6);
-        appModeRow.addView(tabRootBtn, tlp1);
-        appModeRow.addView(tabNonRootBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        LinearLayout.LayoutParams tlp1 = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        tlp1.rightMargin = dp(5);
+        LinearLayout.LayoutParams tlp2 = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        tlp2.rightMargin = dp(5);
+        appModeRow.addView(tabCatalogBtn, tlp1);
+        appModeRow.addView(tabNonRootBtn, tlp2);
+        appModeRow.addView(tabManualBtn, new LinearLayout.LayoutParams(0, dp(38), 1.15f));
         root.addView(appModeRow, amrlp);
+
+        // Catalog Tab Content
+        ScrollView catScroll = new ScrollView(this);
+        LinearLayout catList = new LinearLayout(this);
+        catList.setOrientation(LinearLayout.VERTICAL);
+        catScroll.addView(catList);
+
+        addCatalogCard(catList, "Survival RPG (Multi Space)", "com.multi.space.bridge",
+                "asset://libTool.so", true, "NON-ROOT",
+                "ESP, MultiDmg, Fast Attack, Range, Crit Boost, Unli Durable");
+        addCatalogCard(catList, "Survival RPG: Island Escape", "com.action.survival.craft.rpg",
+                "asset://libmod_survivalrpg_ext.so", false, "ROOT",
+                "ESP, MultiDmg, Fast Attack, Range, Crit Boost, Unli Durable");
+        addCatalogCard(catList, "Rumble Stars / CR Game", "com.moco.crgame",
+                "asset://libmod_crgame_ext.so", false, "ROOT",
+                "Auto Shoot Goal, Unli Stamina, Unli Sprint, Anti Report");
+        addCatalogCard(catList, "Arena of Valor (ID)", "com.garena.game.kgid",
+                "asset://libmod_aov_ext.so", false, "ROOT",
+                "ESP Hero, Map Avatar, FOV Zoom");
+        addCatalogCard(catList, "Honor of Kings (Global)", "com.levelinfinite.sgameGlobal",
+                "asset://libmod_hok_ext.so", false, "ROOT",
+                "Maphack");
+        addCatalogCard(catList, "Last Island of Survival", "com.hero.lastday.survive.and",
+                "asset://libmod_lastisle_ext.so", false, "ROOT",
+                "ESP, Aim Assist, No Recoil, Fast Gather");
+        addCatalogCard(catList, "Polygun Arena", "com.polygun.arena",
+                "asset://libmod_polygun_ext.so", false, "ROOT",
+                "ESP, Aim Assist, Auto HS, Unli Ammo");
+        addCatalogCard(catList, "Sausage Man", "com.sofunny.Sausage",
+                "asset://libmod_sausage_ext.so", false, "ROOT",
+                "ESP, Aim Assist, No Recoil");
+        addCatalogCard(catList, "LuvPlace", "com.katkit.luvplace",
+                "asset://libmod_luvplace_ext.so", false, "ROOT",
+                "Auto Fill Notes, Always Perfect, Fever, Skip Ads");
+
+        catalogContainer.addView(catScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        Button catStopBtn = new Button(this);
+        catStopBtn.setText("STOP OVERLAY");
+        catStopBtn.setTextColor(Color.WHITE);
+        catStopBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        catStopBtn.setBackground(bg(0xFFDC2626, 0, 8));
+        catStopBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                stopService(new Intent(MainActivity.this, OverlayService.class));
+                Toast.makeText(MainActivity.this, "Overlay dihentikan", Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams cslp = new LinearLayout.LayoutParams(-1, dp(44));
+        cslp.topMargin = dp(8);
+        catalogContainer.addView(catStopBtn, cslp);
+        root.addView(catalogContainer, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         // Root Status Banner
         LinearLayout rootRow = new LinearLayout(this);
@@ -340,9 +426,9 @@ public class MainActivity extends Activity {
         selectedText.setPadding(0, dp(8), 0, dp(6));
         rootModeContainer.addView(selectedText);
 
-        // Script Spinner
+        // Script Spinner (Add Manual: tidak ada preset fitur bawaan)
         TextView jsLabel = new TextView(this);
-        jsLabel.setText("Pilih Modul Native (.so) / Script (.js):");
+        jsLabel.setText("Pilih Modul Manual (.so / .js) - tanpa preset fitur:");
         jsLabel.setTextColor(Color.parseColor("#CBD5E1"));
         jsLabel.setTextSize(12);
         rootModeContainer.addView(jsLabel);
@@ -763,6 +849,91 @@ public class MainActivity extends Activity {
                 }
             }
         }
+    }
+
+    private void addCatalogCard(LinearLayout parent, final String title, final String pkg,
+                                final String script, final boolean isNonRoot, String badge, String features) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(bg(0xFF1E293B, 0xFF334155, 10));
+        card.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+        clp.bottomMargin = dp(8);
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(Color.WHITE);
+        tvTitle.setTextSize(14);
+        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        topRow.addView(tvTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView tvBadge = new TextView(this);
+        tvBadge.setText(badge);
+        tvBadge.setTextColor(Color.WHITE);
+        tvBadge.setTextSize(10);
+        tvBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        tvBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        tvBadge.setBackground(bg(isNonRoot ? 0xFF0F766E : 0xFF0284C7, 0, 6));
+        topRow.addView(tvBadge);
+        card.addView(topRow);
+
+        TextView tvPkg = new TextView(this);
+        tvPkg.setText(pkg);
+        tvPkg.setTextColor(Color.parseColor("#94A3B8"));
+        tvPkg.setTextSize(11);
+        card.addView(tvPkg);
+
+        TextView tvFeat = new TextView(this);
+        tvFeat.setText("Fitur: " + features);
+        tvFeat.setTextColor(Color.parseColor("#CBD5E1"));
+        tvFeat.setTextSize(11);
+        tvFeat.setPadding(0, dp(4), 0, dp(8));
+        card.addView(tvFeat);
+
+        Button launchBtn = new Button(this);
+        launchBtn.setText(isNonRoot ? "MULAI NON-ROOT BRIDGE" : "JALANKAN MOD");
+        launchBtn.setTextColor(Color.WHITE);
+        launchBtn.setTextSize(12);
+        launchBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        launchBtn.setBackground(bg(isNonRoot ? 0xFF16A34A : 0xFF2563EB, 0, 6));
+        launchBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (isNonRoot) {
+                    startNonRootBridgeOverlay();
+                } else {
+                    startCatalogRootMod(pkg, script, title);
+                }
+            }
+        });
+        card.addView(launchBtn, new LinearLayout.LayoutParams(-1, dp(38)));
+        parent.addView(card, clp);
+    }
+
+    private void startCatalogRootMod(String pkg, String script, String title) {
+        if (!hasRoot) {
+            Toast.makeText(this, "Mod ini butuh akses Root! Gunakan tab NON-ROOT untuk Multi Space.", Toast.LENGTH_LONG).show();
+            checkRootAndBinary();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            requestOverlayPerm();
+            Toast.makeText(this, "Aktifkan izin Display over other apps dulu", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Intent i = new Intent(this, OverlayService.class);
+        i.putExtra(OverlayService.EXTRA_PKG, pkg);
+        i.putExtra(OverlayService.EXTRA_PID, 0);
+        i.putExtra(OverlayService.EXTRA_SCRIPT, script);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(i);
+        } else {
+            startService(i);
+        }
+        Toast.makeText(this, "Menjalankan " + title + "...", Toast.LENGTH_SHORT).show();
     }
 
     private void exportLibToolToDownload() {
